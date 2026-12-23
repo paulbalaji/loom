@@ -194,9 +194,27 @@ npm run loom:native -- chat crossing 'When does it leave?' '{"chatModel":"qwen3.
 npm run loom:native -- history crossing
 ```
 
-This adds up to one local request containing only the two questions. It looks for an English pronoun and skips some potentially ambiguous questions. If it cannot copy a subject, Loom asks you to repeat the subject without the flag and saves no turn. `ask` and offline excerpts do not support this option.
+With an English pronoun, Loom asks the selected local model to list possible subjects. That extra request contains only your previous question and this one. It never uses the generated answer as a source of names. Only named chat with a local chat model accepts this option.
 
-Check `subject` in the result. The model can choose the wrong name, especially if two people were mentioned. If it picked “Cedar ferry”, Loom uses “Cedar ferry: When does it leave?” for keyword search, optional embedding, drafting and review. The Zig service checks that the subject occurs in your previous question and repeats the search before writing. It saves the subject separately from the original wording. Only current sources can support the answer. See the [model comparison and limitations](retrieval.md#follow-up-questions).
+- One valid subject usually goes straight to search. **Check the returned `subject`**. A model can miss another person or object and guess wrong.
+- If the model offers multiple subjects, Loom asks you to choose. It also asks for confirmation of one suggestion when another capitalized word or an explicit alternative such as “or” remains. This English heuristic can flag a place or day needlessly and miss lowercase alternatives.
+- A clarification returns a question, choices and the current thread head. An empty list means you should name the subject in a new question without `followUp`. No clarification runs an embedding, searches the archive or saves a turn. There is no pending request to clear.
+
+For example, after “Did Ruby meet Ewa at the summit?”, “Which language does she speak?” might produce the following response.
+
+```json
+{"status":"clarification","thread":"travel","head":12,"question":"Is this the subject you mean?","choices":["Ruby"]}
+```
+
+If you meant Ewa, repeat the question using the returned head and the exact name from your previous question.
+
+```sh
+npm run loom:native -- chat travel 'Which language does she speak?' '{"chatModel":"qwen3.5:9b-q4_K_M","followUp":{"head":12,"subject":"Ewa"}}'
+```
+
+You can also supply an exact whole phrase from your immediately preceding question directly. You are free to correct an incomplete list. The CLI checks the thread head and phrase before it calls a model. If the conversation changed, review the latest turn and ask again. A choice can survive a service restart. It does not carry over automatically to a third question.
+
+Loom uses “Ewa: Which language does she speak?” for keyword search, optional embedding, drafting and review. The Zig service checks the prior question and repeats the search under the write lock. It saves the subject separately from your original wording. Only current sources can support an answer. See the [clarification comparison](retrieval.md#clarifying-questions).
 
 ## Local embeddings
 

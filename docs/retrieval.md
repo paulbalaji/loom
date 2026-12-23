@@ -225,6 +225,50 @@ node scripts/score-followups.mjs
 | qwen3.8:27b-q4_K_M | Q4_K_M | `25b843619e944cd0ae6069f94ff4e5e26a16e109ccbc0a66a0f05979ed70098e` |
 | qwen2.5:3b | Q4_K_M | `357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b` |
 
+## Clarifying questions
+
+Keep [follow-ups opt-in](native-service.md#resolve-a-follow-up). Asking Qwen3.5 9B for all plausible subjects made it possible to offer a choice. On fresh ambiguous examples it still guessed four times in twelve, twice as often as the old prompt. A citation can support an answer about the wrong person.
+
+The CLI now pauses if a lone suggestion leaves another possible name or an explicit alternative in the previous question. That check stopped all eight guesses when **replayed** on these ambiguous examples. It also interrupted many clear questions. A capitalized weekday or city can trigger confirmation. Two lowercase objects can escape it.
+
+| Six fresh pairs, two rounds | Previous CLI | List prompt | With confirmation (replay) |
+| --- | ---: | ---: | ---: |
+| Ambiguous, chose a subject automatically | 2/12 | 4/12 | 0/12 |
+| Ambiguous, answered after guessing | 2/12 | 2/12 | 0/12 |
+| Ambiguous, offered both exact subjects | 0/12 | 7/12 | 7/12 |
+| Clear, correct cited answer immediately | 5/12 | 9/12 | 2/12 |
+| Clear, asked for clarification or restatement | 7/12 | 1/12 | 9/12 |
+| Clear, chose an incorrect or partial subject | 0/12 | 2/12 | 1/12 |
+
+| Twelve development pairs, two rounds | Previous CLI | List prompt | With confirmation (replay) |
+| --- | ---: | ---: | ---: |
+| Ambiguous, chose a subject automatically | 6/24 | 4/24 | 0/24 |
+| Ambiguous, answered after guessing | 5/24 | 4/24 | 0/24 |
+| Ambiguous, offered both exact subjects | 0/24 | 19/24 | 19/24 |
+| Clear, correct cited answer immediately | 12/24 | 21/24 | 8/24 |
+| Clear, asked for clarification or restatement | 12/24 | 0/24 | 14/24 |
+| Clear, chose an incorrect or partial subject | 0/24 | 1/24 | 0/24 |
+
+When both subjects were offered exactly, the runner selected the first expected subject in round one and the second in round two. Qwen gave a correct cited answer on 5/7 fresh retries and 18/19 development retries. It withheld the other three. These denominators exclude cases where the options were incomplete. Empty lists, partial choices and single suggestions never count as offering both subjects.
+
+The [development set](../test/clarification-fixture.mjs) informed the prompt after a pilot. The [six fresh pairs](../test/clarification-holdout.mjs) were held back from prompt tuning. We added confirmation **after** seeing both sets. Its replay counts only answers that would still go through, without predicting how the owner would respond. It needs [independent validation](https://github.com/paulbalaji/loom/issues/56).
+
+In a separate live local check, Qwen suggested only Ruby after “Did Ruby meet Ewa at the summit?” and “Which language does she speak?”. The CLI paused. After a restart, choosing Ewa returned “Polish” with the quote “Ewa speaks Polish.” Reusing the old choice failed.
+
+### Reproduce the clarification results
+
+Each synthetic trial used two notes in a disposable Zig archive, identical initial excerpts in separate threads, keyword search and alternating order by pair and round. Only the prior question changes between a clear and an ambiguous example. A correct answer needs the full subject (an initial “the” is optional), the expected value in the reply and in a quote from its source, and no competing value in the reply. The rounds repeat questions and sampling is stochastic.
+
+The [72 recorded trials](benchmarks/clarification.jsonl) used the 9B Q4_K_M digest and local settings above. Ollama returned HTTP 500 after 18 trials. We kept the completed rows and restarted at the first unfinished pair member. The resumed CLI also checked that the thread head was unchanged before showing choices. No concurrent writes occurred. The prompt and scoring stayed fixed.
+
+Score the saved rows from the repository root with `node scripts/score-clarification.mjs`. To rerun the list experiment before confirmation, use revision `a6da1be` with local Ollama and the model installed. Running these commands on current main exercises the confirmation check directly, so the list column already includes its pauses.
+
+```sh
+npm run build:service
+npm run --silent bench:clarification > /tmp/loom-clarification.jsonl
+node scripts/score-clarification.mjs /tmp/loom-clarification.jsonl
+```
+
 ## Vectorize comparison
 
 Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.
