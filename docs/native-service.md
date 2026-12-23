@@ -401,6 +401,10 @@ For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its on
 
 ## HTTP contract
 
+Requests have a three-second deadline from the start of socket handling. A request still waiting for the archive mutex at expiry cannot start an operation. If another process holds the SQLite writer lock, a conflicting write returns HTTP 503 immediately, even for brief contention. Startup and migrations can still wait up to five seconds for the lock.
+
+Closing a socket doesn't cancel work already running. After a lost response, check the stored result before repeating a write. For a missed scheduled briefing, use `briefing` to read the day on demand.
+
 Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original`, `/forget`, `/relationships/search`, `/relationships/history` and `/relationships/review`. New proposals require `owner.token`.
 
 | Route | Behavior |
