@@ -103,7 +103,11 @@ test("oMLX errors are private and never trigger a provider fallback", async (t) 
         },
       ],
     }),
-    Response.json({ choices: [{ message: { content: "x".repeat(16001) } }] }),
+    Response.json({
+      choices: [
+        { message: { content: "x".repeat(16001) }, finish_reason: "stop" },
+      ],
+    }),
   ];
   const count = replies.length;
   const requests = fixture(t, replies);
