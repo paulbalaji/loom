@@ -2,6 +2,11 @@ import { ingest, now, search } from "./memory";
 import { answer } from "./models";
 import { Failure, type Chat, type Env } from "./types";
 
+// WhatsApp redeliveries can vary in timestamp. The message ID within the
+// owner's thread identifies a turn, while the source digest identifies a version.
+const priorTurn = `SELECT 1 FROM sources s JOIN turns t ON t.source_id=s.id
+  WHERE s.kind='chat' AND s.source_key=? AND t.thread=?`;
+
 export async function converse(
   env: Env,
   chat: Chat,
@@ -14,6 +19,11 @@ export async function converse(
   )
     throw new Failure(409, "Requested provider is disabled");
   const thread = incoming ? "wa:" + incoming.recipient : "api:" + chat.thread;
+  if (
+    incoming &&
+    (await env.DB.prepare(priorTurn).bind(incoming.id, thread).first())
+  )
+    return;
   const context = await search(env, { q: chat.message, limit: 5 });
   const history =
     chat.provider === "extract" || context.hits.length === 0
@@ -53,7 +63,10 @@ export async function converse(
   }));
   const statements = [
     env.DB.prepare(
-      "INSERT INTO turns(source_id,thread,question,answer,provider,citations,created,history_ids) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
+      // Recheck in the write transaction when simultaneous deliveries race.
+      `INSERT INTO turns(source_id,thread,question,answer,provider,citations,created,history_ids)
+       SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (${priorTurn})
+       ON CONFLICT(source_id) DO NOTHING`,
     ).bind(
       id,
       thread,
@@ -63,6 +76,8 @@ export async function converse(
       JSON.stringify(citations),
       now(),
       JSON.stringify(history.map((h) => h.source_id)),
+      incoming?.id ?? null,
+      thread,
     ),
   ];
   if (incoming) {
@@ -71,8 +86,10 @@ export async function converse(
     ).toISOString();
     statements.push(
       env.DB.prepare(
-        "INSERT INTO replies(id,recipient,body,expires,state) VALUES(?,?,?,?,'pending') ON CONFLICT(id) DO NOTHING",
-      ).bind(id, incoming.recipient, body.slice(0, 4000), expires),
+        `INSERT INTO replies(id,recipient,body,expires,state)
+         SELECT source_id,?,?,?,'pending' FROM turns WHERE source_id=? AND thread=?
+         ON CONFLICT(id) DO NOTHING`,
+      ).bind(incoming.recipient, body.slice(0, 4000), expires, id, thread),
     );
   }
   await env.DB.batch(statements);

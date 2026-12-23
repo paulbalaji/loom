@@ -246,13 +246,18 @@ const wa = {
   WA_VERIFY_TOKEN: "mock",
   WA_APP_SECRET: "mock",
 };
-async function deliver(id, from = wa.WA_OWNER, key = wa.WA_APP_SECRET) {
+async function deliver(
+  id,
+  from = wa.WA_OWNER,
+  key = wa.WA_APP_SECRET,
+  seconds = Math.floor(Date.now() / 1000),
+) {
   const message = {
     type: "text",
     id,
     from,
     text: { body: "Willow" },
-    timestamp: String(Math.floor(Date.now() / 1000)),
+    timestamp: String(seconds),
   };
   const value = {
     metadata: { phone_number_id: wa.WA_PHONE_ID },
@@ -279,8 +284,12 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   assert.equal(await deliver("a", wa.WA_OWNER, "invalid"), 403);
   assert.equal(await deliver("a", "222222"), 200);
   assert.deepEqual((await api("/inbox")).replies, []);
-  assert.equal(await deliver("a"), 200);
-  assert.equal(await deliver("a"), 200);
+  const sent = Math.floor(Date.now() / 1000) - 10;
+  const replay = (id, seconds) =>
+    deliver(id, wa.WA_OWNER, wa.WA_APP_SECRET, seconds);
+  assert.equal(await replay("a", sent), 200);
+  assert.equal(await replay("a", sent), 200);
+  assert.equal(await replay("a", sent + 1), 200);
   const drafts = (await api("/inbox")).replies;
   assert.equal(drafts.length, 1);
   const oldId = drafts[0].id;
@@ -291,7 +300,7 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   await api("/forget", { ...target, confirm });
   assert.deepEqual((await api("/inbox")).replies, []);
   await add({ ...note, raw: "Willow moved to West Pier." });
-  assert.equal(await deliver("a"), 200);
+  assert.equal(await replay("a", sent), 200);
   const [replacement] = (await api("/inbox")).replies;
   const { id } = replacement;
   assert.notEqual(id, oldId);
@@ -314,7 +323,20 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.to, wa.WA_OWNER);
   assert.equal(requests[0].body.text.body, replacement.body);
-  assert.equal(await deliver("b"), 200);
+  assert.equal(await replay("a", sent + 2), 200);
+  assert.deepEqual((await api("/inbox")).replies, []);
+  assert.deepEqual(
+    await Promise.all([replay("b", sent), replay("b", sent + 1)]),
+    [200, 200],
+  );
+  assert.equal((await api("/inbox")).replies.length, 1);
+  const turns = await db
+    .prepare(
+      "SELECT count(*) n FROM turns t JOIN sources s ON s.id=t.source_id WHERE t.thread=? AND s.source_key=?",
+    )
+    .bind("wa:" + wa.WA_OWNER, "b")
+    .first();
+  assert.equal(turns.n, 1);
   const [failed] = (await api("/inbox")).replies;
   offline = true;
   assert.equal((await api("/approve", { id: failed.id })).state, "unknown");
