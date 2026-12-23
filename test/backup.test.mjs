@@ -60,7 +60,7 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     raw: "Lochside pier 4",
     entities: ["Kay"],
   };
-  let first, second, chat, reminder;
+  let first, second, chat, reminder, followUp, originalApproval;
   try {
     first = await store.api("/sources", note);
     second = await store.api("/sources", { ...note, raw: "Lochside pier 5" });
@@ -69,6 +69,11 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
       aliases: ["Kay"],
     });
     chat = await store.api("/chat", { message: "Where is Lochside?" });
+    followUp = await store.api("/chat", { message: "And then?" });
+    await store.db
+      .prepare("UPDATE turns SET history_ids=? WHERE source_id=?")
+      .bind(JSON.stringify([chat.id]), followUp.id)
+      .run();
     reminder = await store.api("/reminders", {
       body: "Book ferry",
       due: "2020-01-01T00:00:00Z",
@@ -79,6 +84,7 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
       )
       .bind(chat.id)
       .run();
+    originalApproval = (await store.api("/inbox")).replies[0].id;
   } finally {
     await store.mf.dispose();
   }
@@ -126,6 +132,12 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     const inbox = await restored.api("/inbox");
     assert.equal(inbox.reminders[0].id, reminder.id);
     assert.equal(inbox.replies[0].state, "unknown");
+    assert.notEqual(inbox.replies[0].id, originalApproval);
+    const linked = await restored.db
+      .prepare("SELECT history_ids FROM turns WHERE source_id=?")
+      .bind(followUp.id)
+      .first();
+    assert.deepEqual(JSON.parse(linked.history_ids), [chat.id]);
   } finally {
     await restored.mf.dispose();
   }
@@ -141,9 +153,24 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     await erase.mf.dispose();
   }
   assert.match(command("create", failed, 1), /pending erasures/);
+  const broken = await worker(src, false);
+  try {
+    await broken.db.prepare("DELETE FROM pending_erases").run();
+    await broken.db
+      .prepare("UPDATE turns SET history_ids=? WHERE source_id=?")
+      .bind(JSON.stringify([followUp.id]), chat.id)
+      .run();
+  } finally {
+    await broken.mf.dispose();
+  }
+  assert.match(command("create", failed, 1), /Broken conversation history/);
+  assert.equal(existsSync(failed), false);
   const damaged = await worker(src, false);
   try {
-    await damaged.db.prepare("DELETE FROM pending_erases").run();
+    await damaged.db
+      .prepare("UPDATE turns SET history_ids='[]' WHERE source_id=?")
+      .bind(chat.id)
+      .run();
     const bucket = await damaged.mf.getR2Bucket("ORIGINALS");
     await bucket.delete(first.id);
   } finally {

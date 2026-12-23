@@ -29,7 +29,8 @@ const tables = {
   sources: "id,kind,source_key,recorded_at,superseded_at",
   passages: "id,source_id,ordinal,title,body,entities,starts,ends",
   identities: "alias,entity",
-  turns: "source_id,thread,question,answer,provider,citations,created,history_ids",
+  turns:
+    "source_id,thread,question,answer,provider,citations,created,history_ids",
   reminders: "id,body,due,ready_at,acknowledged_at",
   replies: "id,recipient,body,expires,state",
 };
@@ -98,6 +99,17 @@ async function snapshot({ DB, ORIGINALS }) {
     ).first()
   )
     throw new BackupError("Broken citation.");
+  if (
+    await DB.prepare(
+      `
+    SELECT 1 FROM turns t, json_each(t.history_ids) h
+    WHERE NOT EXISTS (
+      SELECT 1 FROM turns earlier WHERE earlier.source_id=h.value AND earlier.rowid<t.rowid
+    ) LIMIT 1
+  `,
+    ).first()
+  )
+    throw new BackupError("Broken conversation history.");
   const rows = {};
   for (const [name, columns] of Object.entries(tables)) {
     rows[name] = (
