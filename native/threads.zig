@@ -20,12 +20,14 @@ pub fn list(db: *Archive, alloc: Allocator, body: Text) !Text {
 
 // Later answers can build on any input of any earlier turn, even if that
 // turn has scrolled off the current page. Keep the history for inspection.
+// Probe the provider index first so Gmail retries alone don't scan every input.
 const calendar_pending =
     \\SELECT 1 FROM sync_deferred d
     \\ JOIN sources s ON s.kind='document' AND s.source_key=d.source_key AND s.superseded_at IS NULL
     \\ JOIN passages p ON p.source_id=s.id
     \\ JOIN turn_inputs i ON i.passage_id=p.id JOIN turns u ON u.id=i.turn_id
-    \\ WHERE d.provider='calendar' AND u.thread=?1 LIMIT 1
+    \\ WHERE EXISTS(SELECT 1 FROM sync_deferred WHERE provider='calendar')
+    \\ AND d.provider='calendar' AND u.thread=?1 LIMIT 1
 ;
 
 pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
