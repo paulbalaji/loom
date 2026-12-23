@@ -1,12 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const zig = process.env.ZIG || "zig";
 const run = (...args) => execFileSync(zig, args, { stdio: "inherit" });
 const version = execFileSync(zig, ["version"], { encoding: "utf8" }).trim();
-if (version !== "0.17.1")
-  throw new Error("Expected Zig 0.17.1, found " + version);
+const expected = readFileSync(
+  new URL("../.zig-version", import.meta.url),
+  "utf8",
+).trim();
+if (version !== expected)
+  throw new Error(`Expected Zig ${expected}, found ${version}`);
 // Apple SDK headers disable the loadable-extension API. Use Homebrew SQLite headers on macOS.
 const sqlite =
   process.platform === "darwin"

@@ -4,12 +4,15 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "setup": "node scripts/setup.mjs && wrangler d1 migrations apply DB --local",
     "dev": "node scripts/dev.mjs",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && npm run lint && npm run format:check",
+    "lint": "oxlint --deny-warnings src scripts test native/workspace.js website/redirect.js",
+    "format": "oxfmt --write src scripts test native/workspace.js website/redirect.js",
+    "format:check": "oxfmt --check src scripts test native/workspace.js website/redirect.js",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "build": "wrangler deploy --dry-run --outdir dist",
     "build:service": "node scripts/native.mjs service",
@@ -41,8 +44,9 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "esbuild": "^0.28.2",
     "miniflare": "^5.20261217.1",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "playwright": "^1.66.1",
-    "prettier": "^3.10.3",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
   }

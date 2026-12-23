@@ -200,7 +200,7 @@ export function openSearch(
     if (vector) semantic = rows[0].indexed ? "active" : "unindexed";
     const hits = rows
       .filter((r) => r.id !== null)
-      .map(({ indexed, position, ...hit }) => ({
+      .map(({ indexed: _indexed, position: _position, ...hit }) => ({
         ...hit,
         entities: JSON.parse(hit.entities),
       }));

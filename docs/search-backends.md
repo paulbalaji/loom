@@ -23,7 +23,7 @@ The two SQLite variants isolate the effect of changing the scoring and fusion ca
 
 ## Run it
 
-Install dependencies with `npm ci`. Use Node 24 or newer and the [native build prerequisites](native.md#reproduce). The benchmark uses `ps` on macOS or Linux.
+Install dependencies with `npm ci`. Use Node 26 or newer and the [native build prerequisites](native.md#reproduce). The benchmark uses `ps` on macOS or Linux.
 
 ```sh
 npm run test:native

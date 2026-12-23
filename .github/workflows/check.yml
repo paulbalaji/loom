@@ -12,10 +12,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: .node-version
       - name: Install Zig
         run: |
-          python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps ziglang==0.17.1
+          python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps "ziglang==$(cat .zig-version)"
           echo "ZIG=$RUNNER_TEMP/loom-zig/ziglang/zig" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run test:native
@@ -30,14 +30,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       - run: npx playwright install --only-shell chromium webkit
       - run: npm run test:layout
       - name: Build the local workspace
         run: |
-          python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps ziglang==0.17.1
+          python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps "ziglang==$(cat .zig-version)"
           ZIG="$RUNNER_TEMP/loom-zig/ziglang/zig" npm run build:service
       - run: node --test test/workspace.mjs
 
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       - run: npm run check

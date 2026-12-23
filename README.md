@@ -10,7 +10,7 @@ Prefer a standalone local backend? The [Zig service](docs/native-service.md) sto
 
 ## Try the Worker
 
-Use Node 24 or newer. From the repository root, run these commands and accept the local migration prompt.
+Use Node 26 or newer. From the repository root, run these commands and accept the local migration prompt.
 
 ```sh
 npm ci
@@ -127,7 +127,7 @@ For MCP, configure a trusted stdio client with command `node` and argument `/abs
 
 ## Development
 
-Run `npm run check`, `npm test` and `npm run build`. See the [retrieval evaluation](docs/retrieval.md) for the optional local embedding comparison. The [native Zig experiment](docs/native.md) benchmarks SQLite vector ranking with `npm run bench:native`. The Worker runs without a Zig installation. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
+Run `npm run check`, `npm test` and `npm run build`. The check runs TypeScript 7, Oxlint and Oxfmt. Use `npm run format` to apply formatting. Keep [Node](.node-version) and [Zig](.zig-version) on their latest stable releases and verify both native test suites when updating the pins. CI reads the same files. See the [retrieval evaluation](docs/retrieval.md) for the optional local embedding comparison. The [native Zig experiment](docs/native.md) benchmarks SQLite vector ranking with `npm run bench:native`. The Worker runs without a Zig installation. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
 
 The public [website](website/public/) is a separate static deployment. For resize checks, run `npx playwright install --only-shell chromium webkit` once and then `npm run test:layout`. Preview it with `npx wrangler dev --local --config website/wrangler.jsonc`. Only the files under `website/public/` are served. The site has no backend bindings. A separate [HTTP-only route](website/redirect.jsonc) upgrades requests on the apex to HTTPS. The redirect Worker runs only on plain HTTP. Deploy these two configurations independently with `npx wrangler deploy --config website/wrangler.jsonc` and `npx wrangler deploy --config website/redirect.jsonc` after verifying your zone.
 
