@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loom · Personal memory across AI models</title>
+    <meta
+      name="description"
+      content="Loom is an open-source memory service for your emails, calendar, documents and chat exports. Run it locally and trace answers back to the originals."
+    />
+    <meta name="theme-color" content="#f8f5ec" />
+    <link rel="canonical" href="https://loom.party/" />
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="wrap">
+      <a href="./" class="brand"
+        ><img src="mark.svg" alt="" width="38" height="38" />Loom</a
+      >
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a
+          href="https://github.com/paulbalaji/loom/blob/main/docs/architecture.md"
+          class="docs"
+          >Architecture <span aria-hidden="true">↗</span></a
+        >
+        <a href="https://github.com/paulbalaji/loom" class="repo"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+      </nav>
+    </header>
+    <main>
+      <section class="hero wrap" aria-labelledby="intro">
+        <div>
+          <p class="label">
+            <span class="dot"></span>Open source · Local prototype
+          </p>
+          <h1 id="intro">Your memory,<br /><em>across models.</em></h1>
+          <p class="lead">
+            Loom turns your emails, notes, calendars and chat exports into a
+            searchable archive on your machine. Switch AI models and keep the
+            context.
+          </p>
+          <div class="actions">
+            <a class="button" href="https://github.com/paulbalaji/loom#try-it"
+              >Run locally <span aria-hidden="true">↗</span></a
+            >
+            <a class="text-link" href="#example"
+              >See an example <span aria-hidden="true">↓</span></a
+            >
+          </div>
+        </div>
+        <img class="weave" src="weave.svg" width="720" height="720" alt="" />
+      </section>
+      <section class="wrap" id="how" aria-labelledby="process">
+        <h2 class="label" id="process">How it works</h2>
+        <ol>
+          <li>
+            <h3>Keep the originals.</h3>
+            <p>
+              Import a file once. Loom stores the original separately from
+              searchable passages and preserves earlier versions when you make a
+              correction.
+            </p>
+          </li>
+          <li>
+            <h3>Find the moment.</h3>
+            <p>
+              Search by keyword, person or date. Link the same person across
+              sources, or look back at what your archive contained on a
+              particular day.
+            </p>
+          </li>
+          <li>
+            <h3>Check the source.</h3>
+            <p>
+              Follow a citation to the exact passage behind an answer. Search
+              works offline, and you can opt into a local or hosted model for
+              chat.
+            </p>
+          </li>
+        </ol>
+      </section>
+      <section id="example" aria-labelledby="question">
+        <div class="wrap sample">
+          <div>
+            <p class="label">Example · Local search</p>
+            <h2 id="question">
+              Where did I leave<br />the <em>telescope?</em>
+            </h2>
+            <p>
+              Save a note, restart Loom and ask about it later. By default, Loom
+              quotes the passage it found.
+            </p>
+          </div>
+          <figure>
+            <figcaption class="label">
+              Saved note <span>ticket</span>
+            </figcaption>
+            <blockquote>The copper telescope is in locker 42.</blockquote>
+            <details>
+              <summary>Try this example</summary>
+              <p>
+                With Loom running, open a second terminal in the repo and run
+                these commands.
+              </p>
+              <pre><code>npm run loom -- remember ticket 'The copper telescope is in locker 42.'
+npm run loom -- ask 'Where is the telescope?'</code></pre>
+            </details>
+          </figure>
+        </div>
+      </section>
+      <section class="wrap start" aria-labelledby="local">
+        <div>
+          <h2 id="local">Run Loom locally.</h2>
+          <p>
+            Start with sample data on Node 24 or newer. Backup, recovery and
+            deletion are still in development.
+          </p>
+        </div>
+        <a class="button" href="https://github.com/paulbalaji/loom#try-it"
+          >Setup guide <span aria-hidden="true">↗</span></a
+        >
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="./"
+        ><img src="mark.svg" alt="" width="28" height="28" />Loom</a
+      >
+      <nav aria-label="Project">
+        <a href="https://github.com/paulbalaji/loom/issues">Roadmap</a>
+        <a href="https://github.com/paulbalaji/loom/blob/main/LICENSE"
+          >MIT license</a
+        >
+      </nav>
+    </footer>
+  </body>
+</html>

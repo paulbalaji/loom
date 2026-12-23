@@ -1,5 +1,7 @@
 # Loom
 
+[loom.party](https://loom.party) · [Architecture](docs/architecture.md) · [Issues](https://github.com/paulbalaji/loom/issues)
+
 Loom is a single-owner memory service for personal records. Import an original once, search it by text, person or time, and follow a citation back to the exact version that supplied it. Chat models and interfaces can change without rebuilding the archive.
 
 **Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Backup, deletion and recovery are [open work](https://github.com/paulbalaji/loom/issues/1).
@@ -88,4 +90,6 @@ For MCP, configure a trusted stdio client with command `node` and argument `/abs
 
 Run `npm run check`, `npm test` and `npm run build`. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
 
-[Architecture and trade-offs](docs/architecture.md) · [Project issues](https://github.com/paulbalaji/loom/issues) · [MIT license](LICENSE)
+The public [website](website/public/) is a separate static deployment. Preview it with `npx wrangler dev --local --config website/wrangler.jsonc`. Only the files under `website/public/` are served. The site has no backend bindings.
+
+[MIT license](LICENSE)

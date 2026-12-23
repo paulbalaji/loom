@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-392 -392 784 784">
+  <defs>
+    <g id="wide">
+      <rect x="-112" y="-312" width="224" height="624" rx="112"/>
+      <rect x="-116" y="-316" width="232" height="632" rx="116"/>
+      <rect x="-120" y="-320" width="240" height="640" rx="120"/>
+      <rect x="-124" y="-324" width="248" height="648" rx="124"/>
+      <rect x="-128" y="-328" width="256" height="656" rx="128"/>
+      <rect x="-132" y="-332" width="264" height="664" rx="132"/>
+      <rect x="-136" y="-336" width="272" height="672" rx="136"/>
+      <rect x="-140" y="-340" width="280" height="680" rx="140"/>
+      <rect x="-144" y="-344" width="288" height="688" rx="144"/>
+      <rect x="-148" y="-348" width="296" height="696" rx="148"/>
+      <rect x="-152" y="-352" width="304" height="704" rx="152"/>
+      <rect x="-156" y="-356" width="312" height="712" rx="156"/>
+      <rect x="-160" y="-360" width="320" height="720" rx="160"/>
+      <rect x="-164" y="-364" width="328" height="728" rx="164"/>
+      <rect x="-168" y="-368" width="336" height="736" rx="168"/>
+      <rect x="-172" y="-372" width="344" height="744" rx="172"/>
+      <rect x="-176" y="-376" width="352" height="752" rx="176"/>
+      <rect x="-180" y="-380" width="360" height="760" rx="180"/>
+      <rect x="-184" y="-384" width="368" height="768" rx="184"/>
+      <rect x="-188" y="-388" width="376" height="776" rx="188"/>
+    </g>
+    <g id="narrow">
+      <rect x="-12" y="-212" width="24" height="424" rx="12"/>
+      <rect x="-16" y="-216" width="32" height="432" rx="16"/>
+      <rect x="-20" y="-220" width="40" height="440" rx="20"/>
+      <rect x="-24" y="-224" width="48" height="448" rx="24"/>
+      <rect x="-28" y="-228" width="56" height="456" rx="28"/>
+      <rect x="-32" y="-232" width="64" height="464" rx="32"/>
+      <rect x="-36" y="-236" width="72" height="472" rx="36"/>
+      <rect x="-40" y="-240" width="80" height="480" rx="40"/>
+      <rect x="-44" y="-244" width="88" height="488" rx="44"/>
+      <rect x="-48" y="-248" width="96" height="496" rx="48"/>
+      <rect x="-52" y="-252" width="104" height="504" rx="52"/>
+      <rect x="-56" y="-256" width="112" height="512" rx="56"/>
+      <rect x="-60" y="-260" width="120" height="520" rx="60"/>
+      <rect x="-64" y="-264" width="128" height="528" rx="64"/>
+      <rect x="-68" y="-268" width="136" height="536" rx="68"/>
+      <rect x="-72" y="-272" width="144" height="544" rx="72"/>
+      <rect x="-76" y="-276" width="152" height="552" rx="76"/>
+      <rect x="-80" y="-280" width="160" height="560" rx="80"/>
+      <rect x="-84" y="-284" width="168" height="568" rx="84"/>
+      <rect x="-88" y="-288" width="176" height="576" rx="88"/>
+    </g>
+    <g id="warp">
+      <use xlink:href="#wide" stroke="#cf411d"/>
+      <use xlink:href="#narrow" stroke="#d88812"/>
+    </g>
+    <g id="weft" transform="rotate(90)">
+      <use xlink:href="#wide" stroke="#183659"/>
+      <use xlink:href="#narrow" stroke="#257e76"/>
+    </g>
+    <clipPath id="over">
+      <path d="M-200-200h100v100h-100z M0-200h100v100H0z M-100-100H0V0h-100z M100-100h100V0H100z M-200 0h100v100h-100z M0 0h100v100H0z M-100 100H0v100h-100z M100 100h100v100H100z"/>
+    </clipPath>
+    <clipPath id="under">
+      <path d="M-100-200H0v100h-100z M100-200h100v100H100z M-200-100h100V0h-100z M0-100h100V0H0z M-100 0H0v100h-100z M100 0h100v100H100z M-200 100h100v100h-100z M0 100h100v100H0z"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-30)" stroke-width="3.15" fill="none">
+    <use xlink:href="#warp"/>
+    <use xlink:href="#weft"/>
+    <g clip-path="url(#over)">
+      <path stroke="#f8f5ec" stroke-width="90" d="M-150-200v400M-50-200v400M50-200v400M150-200v400"/>
+      <use xlink:href="#warp"/>
+    </g>
+    <g clip-path="url(#under)">
+      <path stroke="#f8f5ec" stroke-width="90" d="M-200-150h400M-200-50h400M-200 50h400M-200 150h400"/>
+      <use xlink:href="#weft"/>
+    </g>
+  </g>
+</svg>

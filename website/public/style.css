@@ -1,0 +1,408 @@
+:root {
+  --paper: #f8f5ec;
+  --ink: #1c211f;
+  --soft: #50534d;
+  --rule: #c8c6bb;
+  --rust: #ba391a;
+  --serif: "Times New Roman", Times, serif;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+figure,
+blockquote {
+  margin: 0;
+}
+::selection {
+  color: var(--ink);
+  background: #ffd99b;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover,
+summary:hover {
+  color: var(--rust);
+}
+:focus-visible {
+  outline: 3px solid #247e78;
+  outline-offset: 5px;
+}
+.wrap {
+  width: min(87%, 1240px);
+  margin-inline: auto;
+}
+
+header,
+footer,
+.start,
+.actions,
+.brand,
+nav,
+.button,
+.text-link,
+.label {
+  display: flex;
+  align-items: center;
+}
+header,
+footer,
+.start {
+  justify-content: space-between;
+}
+header {
+  padding-block: 26px;
+  border-bottom: 1px solid var(--rule);
+}
+.brand {
+  gap: 10px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.065em;
+}
+nav,
+.actions,
+.button {
+  font-size: 15px;
+  font-weight: 500;
+}
+nav {
+  gap: clamp(24px, 3vw, 50px);
+}
+nav a {
+  padding-block: 12px;
+}
+nav span {
+  font-size: 1.08em;
+  margin-left: 2px;
+}
+.repo {
+  border: 1px solid;
+  border-radius: 24px;
+  padding: 10px 19px;
+}
+.hero {
+  display: grid;
+  grid-template-columns: 1.07fr 1fr;
+  align-items: center;
+  padding-block: clamp(50px, 5vw, 80px);
+}
+.label,
+pre {
+  font:
+    500 12px/1.5 "SFMono-Regular",
+    Consolas,
+    "Liberation Mono",
+    monospace;
+}
+.label {
+  gap: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rust);
+}
+h1,
+h2,
+h3,
+blockquote {
+  font-family: var(--serif);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+h1 {
+  margin: 0.35em 0 0.3em -0.04em;
+  font-size: clamp(58px, 7.35vw, 105px);
+  line-height: 0.94;
+  letter-spacing: -0.061em;
+}
+em {
+  color: var(--rust);
+}
+p:not(.label) {
+  color: var(--soft);
+  font-size: 17px;
+  line-height: 1.6;
+}
+p.lead {
+  font-size: clamp(18px, 1.48vw, 21px);
+  max-width: 26em;
+  line-height: 1.48;
+}
+.actions {
+  gap: clamp(24px, 2.5vw, 38px);
+  margin-top: 38px;
+}
+.button {
+  background: var(--ink);
+  color: white;
+  border-radius: 30px;
+  padding: 16px 25px;
+  gap: 19px;
+  width: fit-content;
+  flex-shrink: 0;
+}
+.button:hover {
+  background: var(--rust);
+  color: white;
+}
+.button span,
+.text-link span {
+  font-size: 19px;
+  line-height: 1;
+}
+.text-link {
+  gap: 10px;
+  padding-block: 12px;
+}
+.weave {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+#how {
+  border-top: 1px solid var(--rule);
+  padding-block: 36px clamp(72px, 7vw, 112px);
+}
+#how h2 {
+  color: var(--soft);
+}
+ol {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5%;
+  margin-top: 50px;
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+}
+li {
+  counter-increment: step;
+}
+li::before {
+  content: "0" counter(step);
+  display: block;
+  color: var(--rust);
+  font: italic 22px var(--serif);
+  margin-bottom: 14px;
+}
+h3 {
+  font-size: clamp(28px, 2.6vw, 36px);
+  margin-bottom: 15px;
+}
+#example {
+  background: #183659;
+  color: var(--paper);
+}
+.sample {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 7%;
+  padding-block: clamp(64px, 8vw, 120px);
+}
+.sample h2,
+.start h2 {
+  font-size: clamp(42px, 4.6vw, 68px);
+  margin-bottom: 22px;
+}
+.sample h2 {
+  margin-top: 28px;
+}
+.sample em {
+  color: #ffba61;
+}
+.sample > div p {
+  color: #dce4eb;
+  max-width: 25em;
+}
+figure {
+  color: var(--ink);
+  background: var(--paper);
+  padding: clamp(24px, 3.4vw, 48px);
+  border-top: 6px solid #cd431f;
+}
+figcaption {
+  justify-content: space-between;
+}
+figcaption span {
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+blockquote {
+  font-size: clamp(30px, 3.1vw, 44px);
+  line-height: 1.12;
+  margin-block: 40px;
+}
+details {
+  border-top: 1px solid var(--rule);
+}
+summary {
+  cursor: pointer;
+  padding-top: 18px;
+  font-weight: 500;
+}
+details p:not(.label) {
+  margin-top: 16px;
+  font-size: 15px;
+}
+pre {
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 0;
+}
+.start {
+  gap: 40px;
+  padding-block: clamp(68px, 7vw, 112px);
+}
+.start p {
+  max-width: 32em;
+}
+footer {
+  padding-block: 30px;
+  border-top: 1px solid var(--rule);
+}
+footer .brand {
+  font-size: 24px;
+  gap: 8px;
+}
+
+@media (max-width: 920px) {
+  .wrap {
+    width: 90%;
+  }
+  .hero {
+    grid-template-columns: 1.15fr 1fr;
+  }
+  .actions {
+    gap: 20px;
+  }
+  .button {
+    padding-inline: 20px;
+    gap: 12px;
+  }
+  .lead {
+    padding-right: 12px;
+  }
+  .sample {
+    gap: 4%;
+  }
+}
+@media (max-width: 740px) {
+  .wrap {
+    width: min(88%, 520px);
+  }
+  header {
+    padding-block: 18px;
+  }
+  .brand {
+    font-size: 26px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 30px;
+    height: 30px;
+  }
+  nav {
+    gap: 16px;
+    font-size: 14px;
+  }
+  .docs {
+    display: none;
+  }
+  .repo {
+    border: none;
+    padding-inline: 0;
+  }
+  .hero,
+  .sample,
+  ol {
+    grid-template-columns: 1fr;
+  }
+  .hero {
+    padding-block: 56px 40px;
+    gap: 42px;
+  }
+  .label {
+    font-size: 11px;
+  }
+  h1 {
+    font-size: clamp(42px, 14.1vw, 80px);
+    margin-block: 0.45em;
+  }
+  p.lead {
+    padding: 0;
+    font-size: 17px;
+  }
+  .actions {
+    gap: 24px;
+    margin-top: 28px;
+  }
+  .actions,
+  .button {
+    font-size: 14px;
+  }
+  .button {
+    padding: 14px 18px;
+  }
+  .weave {
+    width: 94%;
+    margin: auto;
+  }
+  ol {
+    gap: 34px;
+    margin-top: 36px;
+  }
+  li::before {
+    margin: 0 14px 0 0;
+    float: left;
+  }
+  h3 {
+    font-size: 30px;
+  }
+  .sample {
+    gap: 40px;
+  }
+  .start {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 24px;
+  }
+  footer .brand {
+    font-size: 22px;
+  }
+}
+@media (max-width: 365px) {
+  .actions {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .text-link {
+    gap: 5px;
+  }
+  nav {
+    font-size: 13px;
+    gap: 10px;
+  }
+  .brand {
+    font-size: 22px;
+  }
+}
