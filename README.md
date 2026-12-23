@@ -82,7 +82,9 @@ The default `extract` provider works offline. Owner messages become searchable a
 | --- | --- |
 | `excerpts` | Related source passages from offline search. They may leave the question unanswered. |
 | `answered` | A model proposed an answer with exact quotes and accepted it in a separate support check. Check the quoted text yourself. The same model can make the same mistake twice. |
-| `insufficient` | No evidence was found, the model declined, or validation failed. Raw results remain available through `search`. |
+| `insufficient` | Loom withheld the answer. The `reason` field explains why. Raw results remain available through `search`. |
+
+`no_hits` means search returned nothing. The model can decline to propose an answer (`declined`) or reject one during review (`rejected`). Treat `invalid_proposal`, `invalid_quote` and `invalid_verdict` as model output failures when measuring answer quality. Loom returns no proposed text or citations in these cases.
 
 With a model selected, Loom makes up to two generation requests. It checks each quote against the referenced passage before asking the same model to review the answer without conversation history. No chat model runs when retrieval is empty. Transport errors still surface as errors.
 

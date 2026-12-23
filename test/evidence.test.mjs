@@ -59,6 +59,7 @@ test("extract mode separates related excerpts from answers and preserves search 
   }
   const empty = await api("/chat", { message: "What is my passport number?" });
   assert.equal(empty.status, "insufficient");
+  assert.equal(empty.reason, "no_hits");
   assert.deepEqual(empty.citations, []);
   assert.deepEqual(await getGear(), refs);
   assert.equal(calls.length, 0);
@@ -68,16 +69,19 @@ test("no unsupported model answers and no missed answerable cases on controlled 
   const { api, id, calls, queue, ask } = await fixture(t);
   const empty = await ask("What is my passport number?");
   assert.equal(empty.status, "insufficient");
+  assert.equal(empty.reason, "no_hits");
   assert.equal(calls.length, 0);
   queue.push(candidate("It is blue."), { supported: false });
   const related = await ask(colour);
   assert.equal(related.status, "insufficient");
+  assert.equal(related.reason, "rejected");
   assert.deepEqual(related.citations, []);
   assert.doesNotMatch(related.answer, /blue/);
   assert.equal(calls[1].history, undefined);
   queue.push(candidate("In the shed."), { supported: true });
   const match = await ask(where);
   assert.equal(match.status, "answered");
+  assert.ok(!("reason" in match));
   assert.equal(match.answer, "In the shed.");
   assert.deepEqual(match.citations, [
     { source_id: id, ordinal: 0, quote: helmet },
@@ -111,21 +115,43 @@ test("no unsupported model answers and no missed answerable cases on controlled 
 
 test("invalid provider output and fabricated references fail closed", async (t) => {
   const { ask, calls, queue } = await fixture(t);
-  for (const bad of [
-    "plain text",
-    {},
-    { answer: "Blue" },
-    candidate("Blue", ""),
-    candidate("Blue", "invented"),
-    candidate("Blue", helmet, 99),
+  for (const [bad, reason] of [
+    ["plain text", "invalid_proposal"],
+    [null, "invalid_proposal"],
+    [{}, "declined"],
+    [{ answer: "Blue" }, "invalid_proposal"],
+    [candidate("Blue", ""), "invalid_proposal"],
+    [candidate("Blue", "invented"), "invalid_quote"],
+    [candidate("Blue", helmet, 99), "invalid_quote"],
   ]) {
     queue.push(bad);
     const before = calls.length;
-    assert.equal((await ask(colour)).status, "insufficient");
+    const response = await ask(colour);
+    assert.equal(response.status, "insufficient");
+    assert.equal(response.reason, reason);
+    assert.deepEqual(response.citations, []);
+    assert.doesNotMatch(response.answer, /Blue|invented/);
     assert.equal(calls.length, before + 1);
   }
   queue.push(candidate("Blue"), { supported: "true" });
-  assert.equal((await ask(colour)).status, "insufficient");
+  const response = await ask(colour);
+  assert.equal(response.status, "insufficient");
+  assert.equal(response.reason, "invalid_verdict");
+  assert.deepEqual(response.citations, []);
+});
+
+test("model transport errors remain errors", async (t) => {
+  const { mf, api } = await createTestWorker({
+    bindings: { OLLAMA_CHAT_MODEL: "fixture" },
+  });
+  t.after(() => mf.dispose());
+  await api("/sources", { kind: "note", key: "gear", raw: helmet });
+  const response = await api(
+    "/chat",
+    { message: where, provider: "ollama" },
+    502,
+  );
+  assert.ok(!("reason" in response));
 });
 
 test("deletion tracks uncited model context as well as selected evidence", async (t) => {
