@@ -102,7 +102,8 @@ fn searchQuestion(db: *Archive, alloc: Allocator, turn: Turn) !Text {
     };
     const previous = try db.query(alloc, "SELECT question FROM turns WHERE thread=? ORDER BY id DESC LIMIT 1", &.{turn.thread}) orelse return error.InvalidInput;
     if (std.mem.find(u8, previous, subject) == null) return error.InvalidInput;
-    const q = try alloc.print("{s} (referring to {s})", .{ turn.question, subject });
+    // Keep the subject inside the keyword limit without adding search terms.
+    const q = try alloc.print("{s}: {s}", .{ subject, turn.question });
     if (q.len > 4000) return error.InvalidInput;
     return q;
 }

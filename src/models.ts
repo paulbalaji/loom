@@ -46,6 +46,7 @@ export async function generate(
       model: env.OLLAMA_CHAT_MODEL,
       stream: false,
       format: "json",
+      think: false,
       messages: [{ role: "system", content: system }, message],
     });
     return z

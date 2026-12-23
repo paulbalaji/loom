@@ -4,12 +4,13 @@ import { archive } from "../test/service-fixture.mjs";
 import { questionCommand } from "./native-ask.mjs";
 import { resolveSubject } from "./native-reference.mjs";
 
-const model = "qwen2.5:7b";
-const earlier = "qwen2.5:0.5b";
+const model = process.env.LOOM_EVAL_CHAT_MODEL || "qwen2.5:7b";
+const earlier = "qwen2.5:3b";
 
 export function score(expected, answer, citations) {
   if (!expected) return "unsupported";
-  return expected.value.test(answer) &&
+  return !expected.distractor.test(answer) &&
+    expected.value.test(answer) &&
     citations.some(
       (c) => c.key === expected.key && expected.value.test(c.quote),
     )
@@ -70,10 +71,12 @@ export async function compare(item, reverse) {
     const prior = await context("baseline");
     assert.deepEqual(await context("candidate"), prior);
     assert.equal(prior.length, item.edit ? 0 : item.prior.length);
+    const start = performance.now();
     const subject = await resolveSubject(model, prior.at(-1)?.question, item.q);
+    const resolveMs = Math.round(performance.now() - start);
     const run = async (thread) => {
       const span = thread === "candidate" ? subject : undefined;
-      const q = span ? item.q + " (referring to " + span + ")" : item.q;
+      const q = span ? span + ": " + item.q : item.q;
       let keys;
       // Exercise the regular proposal and review with the same query as search.
       // Store the original text. Zig must reconstruct q under the write lock.
@@ -84,15 +87,17 @@ export async function compare(item, reverse) {
         if (path === "/search") keys = result.hits.map((h) => h.source_key);
         return result;
       };
+      const began = performance.now();
       const result = await questionCommand(client, [
         "chat",
         thread,
         q,
         JSON.stringify({ chatModel: model }),
       ]);
+      const ms = Math.round(performance.now() - began);
       assert.equal((await history(thread)).turns.at(-1).question, item.q);
       if (result.status === "insufficient")
-        return { keys, outcome: "withheld", reason: result.reason };
+        return { keys, ms, outcome: "withheld", reason: result.reason };
       assert.equal(result.status, "answered");
       const citations = result.citations.map(({ source_id, quote }) => ({
         key: sources.get(source_id),
@@ -100,6 +105,7 @@ export async function compare(item, reverse) {
       }));
       return {
         keys,
+        ms,
         outcome: score(item.expected, result.answer, citations),
         answer: result.answer,
         citations,
@@ -108,7 +114,7 @@ export async function compare(item, reverse) {
     // Reuse unchanged requests. Alternating the others keeps one variant
     // from always running first.
     const first = subject && reverse ? "candidate" : "baseline";
-    const row = { prior, subject, first };
+    const row = { prior, subject, first, resolveMs };
     row[first] = await run(first);
     if (!subject) row.candidate = row.baseline;
     else {
@@ -122,9 +128,9 @@ export async function compare(item, reverse) {
 }
 
 if (import.meta.main) {
-  for (let round = 1; round <= 3; round++) {
+  for (let round = 1; round <= 2; round++) {
     for (const [i, item] of cases.entries()) {
-      const trial = await compare(item, (i + round) % 2 === 0);
+      const trial = await compare(item, (Math.floor(i / 2) + round) % 2 === 0);
       console.log(JSON.stringify({ round, id: item.id, model, ...trial }));
     }
   }

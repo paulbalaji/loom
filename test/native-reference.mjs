@@ -36,6 +36,11 @@ test("replay checks every resolved input while retaining the original follow-up"
     raw: "The train will leave at 09:30.",
   };
   await api("/sources", train);
+  await api("/sources", {
+    kind: "note",
+    key: "memo",
+    raw: "Referring applicants to the office.",
+  });
   const head = await prior(api, "Where is the Cedar ferry?");
   const question = "When does it leave?";
   const subject = "Cedar ferry";
@@ -44,8 +49,8 @@ test("replay checks every resolved input while retaining the original follow-up"
     raw.map((h) => h.source_key),
     ["train"],
   );
-  const hits = await search(api, question + " (referring to " + subject + ")");
-  assert.equal(hits.length, 2);
+  const hits = await search(api, subject + ": " + question);
+  assert.deepEqual(hits.map((h) => h.source_key).sort(), ["ferry", "train"]);
   const turn = {
     thread,
     head,
@@ -60,6 +65,18 @@ test("replay checks every resolved input while retaining the original follow-up"
   await append(api, { ...turn, inputs: raw.map((h) => h.id) }, 409);
   await append(api, { ...turn, inputs: [...turn.inputs].reverse() }, 409);
   await append(api, { ...turn, subject: "08:20" }, 400);
+  // A subject appended after 24 distinct search terms would be dropped.
+  const longQuestion =
+    question +
+    " " +
+    Array.from({ length: 24 }, (_, i) => "detail" + i).join(" ");
+  const longHead = await prior(api, "Where is the Cedar ferry?", "long");
+  await append(api, {
+    ...turn,
+    thread: "long",
+    head: longHead,
+    question: longQuestion,
+  });
   const { id } = await append(api, turn);
   const saved = (await history(api)).turns.at(-1);
   assert.equal(saved.question, question);

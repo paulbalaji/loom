@@ -58,10 +58,7 @@ test("skips ambiguous, malformed and invented subjects without rewriting the que
 test("bounds the literal subject and combined query in UTF-8 bytes", async (t) => {
   const { replies } = fixture(t);
   const subject = "é".repeat(64);
-  const exact = latest.padEnd(
-    4000 - Buffer.byteLength(" (referring to " + subject + ")"),
-    "?",
-  );
+  const exact = latest.padEnd(4000 - Buffer.byteLength(subject + ": "), "?");
   const resolve = (name, question) => {
     replies.push(JSON.stringify({ subject: name }));
     return resolveSubject(model, "Where is " + name + "?", question);

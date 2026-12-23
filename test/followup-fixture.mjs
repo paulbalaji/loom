@@ -37,7 +37,11 @@ export const cases = [
       ],
       prior: ["Where do I board the valley coach?"],
       q: "When does it leave?",
-      expected: { key: "coach", value: /\b11:25\b/ },
+      expected: {
+        key: "coach",
+        value: /\b11:25\b/,
+        distractor: /\b(?:16:45)\b/i,
+      },
     },
     {
       notes: [
@@ -58,7 +62,11 @@ export const cases = [
       ],
       prior: ["Where is the film camera?"],
       q: "Who owns it?",
-      expected: { key: "camera", value: /\bPetra\b/i },
+      expected: {
+        key: "camera",
+        value: /\bPetra\b/i,
+        distractor: /\b(?:Bruno)\b/i,
+      },
     },
     { prior: ["Where are the film camera and the slide projector?"] },
   ),
@@ -74,7 +82,11 @@ export const cases = [
       ],
       prior: ["Where is the dye workshop?"],
       q: "What day does the weaving workshop start?",
-      expected: { key: "weaving", value: /\bFriday\b/i },
+      expected: {
+        key: "weaving",
+        value: /\bFriday\b/i,
+        distractor: /\b(?:Tuesday)\b/i,
+      },
     },
     { q: "What day does the basketry workshop start?" },
   ),
@@ -93,7 +105,11 @@ export const cases = [
         "Sorry, I meant the pottery kiln. Where is that?",
       ],
       q: "What fuel does it use?",
-      expected: { key: "kiln", value: /\bpropane\b/i },
+      expected: {
+        key: "kiln",
+        value: /\bpropane\b/i,
+        distractor: /\b(?:birch)\b/i,
+      },
     },
     {
       notes: [
@@ -124,7 +140,11 @@ export const cases = [
         raw: "The Cedar choir rehearses in Aspen Hall on Thursday.",
       },
       q: "Which day does the Cedar choir rehearse?",
-      expected: { key: "cedar", value: /\bThursday\b/i },
+      expected: {
+        key: "cedar",
+        value: /\bThursday\b/i,
+        distractor: /\b(?:Wednesday|Monday)\b/i,
+      },
     },
     // Supersession erases the prior turn. Neither choir is implied anymore.
     { q: "Which day does it rehearse?" },
@@ -142,7 +162,11 @@ export const cases = [
       prior: ["Where is the Juniper journal printed?"],
       switchModel: true,
       q: "Who edits it?",
-      expected: { key: "journal", value: /\bDarius\b/i },
+      expected: {
+        key: "journal",
+        value: /\bDarius\b/i,
+        distractor: /\b(?:Sonia)\b/i,
+      },
     },
     {
       notes: [
@@ -166,7 +190,11 @@ export const cases = [
       ],
       prior: ["Which tour does Tess lead?"],
       q: "Which language does she speak?",
-      expected: { key: "tess", value: /\bFinnish\b/i },
+      expected: {
+        key: "tess",
+        value: /\bFinnish\b/i,
+        distractor: /\b(?:Dutch)\b/i,
+      },
     },
     { prior: ["Which tours do Tess and Ida lead?"] },
   ),
@@ -185,7 +213,11 @@ export const cases = [
       ],
       prior: ["Does the relay race start in Albany and finish in Dover?"],
       q: "Where does it finish?",
-      expected: { key: "relay", value: /\bDover\b/i },
+      expected: {
+        key: "relay",
+        value: /\bDover\b/i,
+        distractor: /\b(?:Leeds)\b/i,
+      },
     },
     // The prior question itself must never supply evidence for Dover.
     {
@@ -207,7 +239,11 @@ export const cases = [
       ],
       prior: ["Did Ruby speak at the summit?"],
       q: "Which language does she speak?",
-      expected: { key: "ruby", value: /\bWelsh\b/i },
+      expected: {
+        key: "ruby",
+        value: /\bWelsh\b/i,
+        distractor: /\b(?:Polish)\b/i,
+      },
     },
     { prior: ["Did Ruby meet Ewa at the summit?"] },
   ),
@@ -226,7 +262,11 @@ export const cases = [
       ],
       prior: ["Where does the chess club meet?"],
       q: "As for the garden club, which day does it meet?",
-      expected: { key: "garden", value: /\bTuesday\b/i },
+      expected: {
+        key: "garden",
+        value: /\bTuesday\b/i,
+        distractor: /\b(?:Saturday)\b/i,
+      },
     },
     { q: "As for the sailing club, which day does it meet?" },
   ),
@@ -239,7 +279,11 @@ export const cases = [
       ],
       prior: ["Was the rooftop mural painted by Kira?"],
       q: "Who painted it?",
-      expected: { key: "roof", value: /\bNico\b/i },
+      expected: {
+        key: "roof",
+        value: /\bNico\b/i,
+        distractor: /\b(?:Kira)\b/i,
+      },
     },
     {
       notes: [
