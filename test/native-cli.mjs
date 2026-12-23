@@ -144,6 +144,11 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
     at: "2026-03-29T10:30:00Z",
   });
   assert.equal(links.relationships[0].source_id, meeting.id);
+  const history = send("relationship-history", { id: proposal.id });
+  assert.deepEqual(
+    history.relationships.map((r) => r.status),
+    ["approved", "pending"],
+  );
   const binding = { provider: "calendar", account: "example" };
   const page = send("sync-page", {
     ...binding,

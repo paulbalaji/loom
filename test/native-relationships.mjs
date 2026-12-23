@@ -31,6 +31,7 @@ test("the search token cannot propose, review or list relationships", async (t) 
     "/relationships",
     "/relationships/review",
     "/relationships/search",
+    "/relationships/history",
   ])
     await api(path, data, 401, reader);
   for (const invalid of [
@@ -114,6 +115,61 @@ test("a review between pages cannot skip pending links, including timestamp ties
   );
   assert.equal(last.next, null);
   assert.equal((await page()).next, null);
+});
+
+test("decision history is stable across pages, edits and source replacement until erasure", async (t) => {
+  const api = await archive(t).start();
+  const source = await api("/sources", note);
+  let latest = await api("/relationships", proposal(source));
+  const { id } = latest;
+  const history = (revision) => api("/relationships/history", { id, revision });
+  for (const fields of [
+    {},
+    { id: "bad" },
+    { id, revision: 0 },
+    { id, revision: "1" },
+    { id, action: "approve" },
+  ])
+    await api("/relationships/history", fields, 400);
+  await api("/relationships/history", { id: "0".repeat(32) }, 404);
+
+  for (let i = 0; i < 5; i++) {
+    latest = await review(api, latest, "approve");
+    latest = await review(api, latest, "correct", 200, {
+      ...link,
+      relation: "member-" + i,
+    });
+  }
+  const page = await history();
+  assert.deepEqual(
+    page.relationships.map((r) => r.revision),
+    [11, 10, 9, 8, 7, 6, 5, 4, 3, 2],
+  );
+  assert.equal(page.next, 1);
+  assert.equal(page.relationships[0].relation, "member-4");
+  assert.equal(page.relationships[1].relation, "member-3");
+  assert.equal(page.relationships[1].status, "approved");
+  assert.equal(page.relationships[0].superseded_at, null);
+  latest = await review(api, latest, "approve");
+  const last = await history(page.next);
+  assert.equal(last.next, null);
+  assert.deepEqual(
+    last.relationships.map((r) => r.revision),
+    [1],
+  );
+  assert.equal(last.relationships[0].body, note.raw);
+  assert.equal(last.relationships[0].source_id, source.id);
+  assert.equal(last.relationships[0].status, "pending");
+  await review(api, last.relationships[0], "reject", 409);
+  await api("/sources", { ...note, raw: "Updated" });
+  const prior = (await history()).relationships[0];
+  assert.equal(prior.revision, latest.revision);
+  assert.equal(prior.body, note.raw);
+  assert.ok(prior.superseded_at);
+  await review(api, prior, "revoke", 409);
+  const { confirm } = await api("/forget", target);
+  await api("/forget", { ...target, confirm });
+  await api("/relationships/history", { id }, 404);
 });
 
 test("exact IDs distinguish shared names and keep contradictory evidence separate from alias search", async (t) => {

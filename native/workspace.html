@@ -110,6 +110,12 @@
           </nav>
           <h1 id="heading">Search your <em>archive.</em></h1>
           <h1 id="recent" hidden>Recent <em>activity.</em></h1>
+          <div id="history-tools" hidden>
+            <button id="history-back" class="link">
+              ← Back to relationships
+            </button>
+            <h1>Relationship <em>history.</em></h1>
+          </div>
           <div id="relationship-tools" hidden>
             <h1>Review <em>relationships.</em></h1>
             <label
@@ -276,12 +282,29 @@
           <p class="version-info">
             Source ID <code class="source-id" data-field="source_id"></code>
           </p>
-          <button class="inspect link">View original</button>
-          <div class="decisions">
-            <button data-action="approve">Approve</button>
-            <button data-action="reject">Reject</button>
-            <button data-action="revoke">Revoke</button>
-            <button data-action="correct">Correct</button>
+          <div class="revision-info" hidden>
+            <p class="version-info">
+              Relationship ID <code data-field="id"></code>
+            </p>
+            <p class="version-info">
+              Recorded <time data-field="recorded_at"></time>
+            </p>
+            <p class="historical" hidden>
+              Historical source. This version no longer supports a current
+              relationship.
+            </p>
+          </div>
+          <div class="relationship-actions">
+            <div class="source-links">
+              <button class="inspect link">View original</button>
+              <button class="history link">History</button>
+            </div>
+            <div class="decisions">
+              <button data-action="approve">Approve</button>
+              <button data-action="reject">Reject</button>
+              <button data-action="revoke">Revoke</button>
+              <button data-action="correct">Correct</button>
+            </div>
           </div>
         </article>
       </li>

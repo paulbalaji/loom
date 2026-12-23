@@ -225,6 +225,7 @@ pub const Api = struct {
         if (eq(path, "/identity")) return identity(self.db, alloc, body);
         if (eq(path, "/relationships")) return relationships.propose(self.db, alloc, body);
         if (eq(path, "/relationships/review")) return relationships.review(self.db, alloc, body);
+        if (eq(path, "/relationships/history")) return relationships.history(self.db, alloc, body);
         if (eq(path, "/relationships/search")) return relationships.search(self.db, alloc, body);
         if (eq(path, "/forget")) return forget(self.db, alloc, body);
         return error.NotFound;

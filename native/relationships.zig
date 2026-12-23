@@ -110,6 +110,37 @@ pub fn review(db: *Archive, alloc: Allocator, body: Text) !Text {
     ++ receipt, &args) orelse error.Conflict;
 }
 
+const relationshipFields =
+    \\'id',id,'revision',revision,'recorded_at',recorded_at,'status',status,
+    \\'source_id',source_id,'ordinal',ordinal,'kind',kind,'source_key',source_key,'title',title,'body',body,
+    \\'subject_id',subject_id,'subject',subject,'relation',relation,'object_id',object_id,'object',object,
+    \\'valid_from',valid_from,'valid_until',valid_until
+;
+
+fn validId(id: Text) bool {
+    if (id.len != 32) return false;
+    for (id) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return false;
+    return true;
+}
+
+pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const r = try records.parse(struct { id: Text, revision: ?u32 = null }, alloc, body);
+    if (!validId(r.id) or r.revision == 0) return error.InvalidInput;
+    // Revisions are consecutive, starting at one. Paging backwards from the
+    // next revision stays stable when another decision arrives.
+    return try db.query(alloc,
+        \\SELECT json_object('next',CASE WHEN min(revision)>1 THEN min(revision)-1 END,
+        \\ 'relationships',json_group_array(json_object('superseded_at',superseded_at,
+    ++ relationshipFields ++
+        \\))) FROM (
+        \\ SELECT r.*,s.kind,s.source_key,s.superseded_at,p.title,p.body
+        \\ FROM relationships r JOIN sources s ON s.id=r.source_id
+        \\ JOIN passages p ON p.source_id=r.source_id AND p.ordinal=r.ordinal
+        \\ WHERE r.id=?1 AND r.revision<=?2 ORDER BY r.revision DESC LIMIT 10
+        \\) HAVING count(*)>0
+    , &.{ r.id, try alloc.print("{d}", .{r.revision orelse std.math.maxInt(u32)}) }) orelse error.NotFound;
+}
+
 pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
     const r = try records.parse(struct {
         entity: ?Text = null,
@@ -124,9 +155,8 @@ pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
     // Fixed-width UTC plus the immutable relationship ID breaks ties without
     // depending on the boundary row still being present or pending.
     if (r.before) |cursor| {
-        if (cursor.len != 24 + 32) return error.InvalidInput;
+        if (cursor.len != 24 + 32 or !validId(cursor[24..])) return error.InvalidInput;
         _ = try records.instant(alloc, cursor[0..24]);
-        for (cursor[24..]) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidInput;
     }
     // Resolve review history at asOf independently of the validity interval.
     // A later rejection or correction must hide earlier matching revisions.
@@ -144,11 +174,8 @@ pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\)
         \\SELECT json_object('next',CASE WHEN EXISTS(SELECT 1 FROM page LIMIT 1 OFFSET ?6) THEN min(cursor) END,
         \\ 'relationships',json_group_array(json_object(
-        \\ 'id',id,'revision',revision,'recorded_at',recorded_at,'status',status,
-        \\ 'source_id',source_id,'ordinal',ordinal,'kind',kind,'source_key',source_key,'title',title,'body',body,
-        \\ 'subject_id',subject_id,'subject',subject,'relation',relation,'object_id',object_id,'object',object,
-        \\ 'valid_from',valid_from,'valid_until',valid_until)))
-        \\FROM (
+    ++ relationshipFields ++
+        \\))) FROM (
         \\ SELECT page.cursor,r.*,s.kind,s.source_key,p.title,p.body
         \\ FROM page JOIN relationships r ON r.rowid=page.seq JOIN sources s ON s.id=r.source_id
         \\ JOIN passages p ON p.source_id=r.source_id AND p.ordinal=r.ordinal

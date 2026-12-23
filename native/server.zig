@@ -35,7 +35,7 @@ fn authorize(request: *const Request, service: *const Service) ?Access {
     if (std.mem.eql(u8, path, "/search") and matches(token, service.reader orelse return null)) return .search;
     // localRequest already verified the exact loopback origin.
     if (!marked or !origin or !matches(token, service.manager orelse return null)) return null;
-    for ([_][]const u8{ "/search", "/activity", "/original", "/forget", "/relationships/search", "/relationships/review" }) |route| {
+    for ([_][]const u8{ "/search", "/activity", "/original", "/forget", "/relationships/search", "/relationships/review", "/relationships/history" }) |route| {
         if (std.mem.eql(u8, path, route)) return .manage;
     }
     return null;

@@ -83,6 +83,8 @@ To review this proposal in the [private workspace](#access), open **Relationship
 
 If the source or revision changed, review the refreshed list. After an interrupted request, check the status before trying again. A decision may already have been saved.
 
+Choose **History** to compare the revisions of one relationship, newest first. Each row shows what was recorded at that time, when the relationship applied and the passage supporting it. History is read-only. Go back to the list to act on the current revision.
+
 For CLI approval, put the relationship ID and exact revision you reviewed in `decision.json`. Skip this step if you approved the proposal in the workspace.
 
 ```json
@@ -99,6 +101,10 @@ npm run loom:native -- relationships query.json
 - `asOf` selects the review and source versions known at that UTC instant. A superseded source stops supporting current links. Use a prior `recorded_at` to inspect earlier decisions.
 - Each decision appends a revision. Approve or reject a pending proposal, or revoke an approval. To correct a link, use `action: "correct"` with the latest ID and revision and all replacement fields from `subject_id` onward. A correction needs fresh approval. Revocation is final. To change evidence, propose a new link.
 - The default query returns approved links. Specify `status` to inspect pending, rejected or revoked links. A stale review returns HTTP 409. Read the latest decision before retrying.
+
+To read the same history from the CLI, save the relationship ID from the proposal receipt in `history.json` as `{"id":"REPLACE_WITH_RELATIONSHIP_ID"}`. Run `npm run loom:native -- relationship-history history.json`. For older revisions add the returned `next` number as `revision` in the file and repeat. A null `next` ends the history.
+
+Replacing an original removes its relationships from the current workspace list. You can still inspect their history by ID from the CLI. Confirmed erasure removes the entire history associated with that source.
 
 ## Daily briefing
 
@@ -203,7 +209,7 @@ For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its on
 
 ## HTTP contract
 
-Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original`, `/forget`, `/relationships/search` and `/relationships/review`. Only the owner CLI can submit new proposals using `owner.token`.
+Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original`, `/forget`, `/relationships/search`, `/relationships/history` and `/relationships/review`. New proposals require `owner.token`.
 
 | Route | Behavior |
 | --- | --- |
@@ -219,6 +225,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
 | POST `/relationships`, `/relationships/review` | Propose a cited link or review its latest revision. See [Review relationships](#review-relationships). |
 | POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). For the next page pass the returned `next` string as `before` with the same filters. A null `next` ends the list. |
+| POST `/relationships/history` | Requires a relationship `id`. Returns up to 10 revisions, starting at the latest or the optional inclusive `revision` number. Returns 404 for unknown or erased relationships. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first matching passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |

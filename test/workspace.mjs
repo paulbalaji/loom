@@ -274,7 +274,10 @@ for (const engine of [chromium, webkit]) {
           subject_id: "person:other-" + i,
         });
       const page = await openWorkspace(t, engine, api.url);
-      const { id, revision } = await api("/relationships", proposal);
+      const { id, revision, recorded_at } = await api(
+        "/relationships",
+        proposal,
+      );
       const rows = page.locator("#results li");
       const row = rows.filter({ hasText: fields.subject_id });
       const action = (name) =>
@@ -344,6 +347,19 @@ for (const engine of [chromium, webkit]) {
       const status = page.locator("#relationship-status");
       await status.selectOption("approved");
       await row.filter({ hasText: "speaker" }).waitFor();
+      const history = async (count) => {
+        await row.locator(".history").click();
+        await page.locator("#history-tools").waitFor();
+        await rows.nth(count - 1).waitFor();
+        assert.equal(await rows.count(), count);
+        assert.equal(
+          await rows.locator(".inspect, .history, [data-action]").count(),
+          0,
+        );
+      };
+      await history(4);
+      await page.locator("#history-back").click();
+      assert.equal(await status.inputValue(), "approved");
       await action("revoke");
       await confirm();
       assert.deepEqual(
@@ -386,11 +402,56 @@ for (const engine of [chromium, webkit]) {
       await page.locator("#review input[name=subject]").fill("Private draft");
       await lock(page);
       assert.equal(await page.locator("#review").count(), 0);
+
+      await page.locator("#token").fill(manager);
+      await page.locator("#unlock").click();
+      await page.locator("#relationships").click();
+      await status.selectOption("revoked");
+      await history(5);
+      const column = (name) =>
+        rows.locator("[data-field=" + name + "]:visible").allTextContents();
+      assert.deepEqual(await column("revision"), ["5", "4", "3", "2", "1"]);
+      assert.deepEqual(await column("status"), [
+        "revoked",
+        "approved",
+        "pending",
+        "pending",
+        "pending",
+      ]);
+      assert.deepEqual(await column("relation"), [
+        "speaker",
+        "speaker",
+        "speaker",
+        "attending",
+        "attending",
+      ]);
+      assert.deepEqual(await column("object"), [
+        "Cedar AGM",
+        "Cedar AGM",
+        "Cedar AGM",
+        "Cedar AGM",
+        "Cedar meeting",
+      ]);
+      assert.equal((await column("recorded_at")).at(-1), recorded_at);
+      for (const [name, value] of Object.entries({
+        ...proposal,
+        id,
+        body: evidence,
+      })) {
+        if (name !== "relation" && name !== "object")
+          assert.deepEqual(await column(name), Array(5).fill(String(value)));
+      }
+      await resize(page, "relationship history");
+      await lock(page);
       await page.locator("#token").fill(reader);
       await page.locator("#unlock").click();
       await rows.first().waitFor();
       assert.equal(await page.locator("#relationships").isVisible(), false);
-      assert.equal(await page.locator("[data-action]:visible").count(), 0);
+      assert.equal(await page.locator("#history-tools").isVisible(), false);
+      assert.equal(
+        await page.locator(".history:visible, [data-action]:visible").count(),
+        0,
+      );
     },
   );
 }

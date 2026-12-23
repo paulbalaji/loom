@@ -21,6 +21,7 @@ async function run() {
       ["embedding", "/embeddings"],
       ["relationship-propose", "/relationships"],
       ["relationship-review", "/relationships/review"],
+      ["relationship-history", "/relationships/history"],
       ["relationships", "/relationships/search"],
     ]);
     const commands = [

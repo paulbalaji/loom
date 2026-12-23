@@ -292,6 +292,7 @@ test("management is opt-in, same-origin and limited to review and erasure", asyn
     "/forget",
     "/relationships/search",
     "/relationships/review",
+    "/relationships/history",
   ]) {
     await post(path, {}, 401, reader);
     await post(path, {}, 401, owner);
@@ -344,6 +345,11 @@ test("management is opt-in, same-origin and limited to review and erasure", asyn
     "approved",
   );
   await post("/relationships/review", decision, 409);
+  const history = await post("/relationships/history", { id: pending.id }, 200);
+  assert.deepEqual(
+    history.relationships.map((r) => r.revision),
+    [2, 1],
+  );
   const { confirm } = await post("/forget", target, 200);
   const latest = await api("/sources", { ...note, raw: "Updated" });
   await post("/forget", { ...target, confirm }, 409);

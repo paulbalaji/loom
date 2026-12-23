@@ -226,6 +226,20 @@ em {
   color: var(--rust);
   border-color: currentColor;
 }
+#history-tools {
+  margin-top: 1rem;
+}
+.historical {
+  margin-top: 0.75rem;
+  color: var(--rust);
+  line-height: 1.5;
+}
+.source-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1.25rem;
+}
 #relationship-tools {
   display: flex;
   align-items: center;

@@ -20,6 +20,7 @@ let pending;
 let manage = false;
 let view = "find";
 const cursors = [];
+let historyView;
 let nextCursor;
 let target;
 let confirmation;
@@ -56,6 +57,7 @@ function lock(message = "") {
   manage = listing.inert = false;
   view = "find";
   cursors.length = 0;
+  historyView = null;
   nextCursor = null;
   reviewStatus.value = "pending";
   clearRecord();
@@ -152,6 +154,9 @@ function browse(next = "find", message = "") {
   clearRecord();
   view = next;
   listing.hidden = false;
+  if (view !== "history") historyView = null;
+  byId("views").hidden = !manage || !!historyView;
+  byId("history-tools").hidden = !historyView;
   for (const button of byId("views").children)
     button.setAttribute("aria-pressed", String(button.id === view));
   form.hidden = byId("heading").hidden = view !== "find";
@@ -159,7 +164,8 @@ function browse(next = "find", message = "") {
   byId("relationship-tools").hidden = view !== "relationships";
   byId("pager").hidden = true;
   results.replaceChildren();
-  if (view === "relationships") return loadRelationships(message);
+  if (view === "relationships" || historyView)
+    return loadRelationships(message);
   const activity = view === "activity";
   results.setAttribute("aria-label", activity ? "Source versions" : "Passages");
   const opening = !byId("gate").hidden;
@@ -235,34 +241,49 @@ function browse(next = "find", message = "") {
 
 function loadRelationships(message) {
   const filter = reviewStatus.value;
-  const query = { status: filter, limit: pageSize };
-  if (cursors.length) query.before = cursors.at(-1);
+  const pages = historyView?.pages ?? cursors;
+  const query = historyView
+    ? { id: historyView.id, revision: pages.at(-1) }
+    : { status: filter, limit: pageSize, before: pages.at(-1) };
   nextCursor = null;
-  results.setAttribute("aria-label", "Relationships");
-  status.textContent = message + "Loading relationships…";
+  results.setAttribute(
+    "aria-label",
+    historyView ? "Relationship revisions" : "Relationships",
+  );
+  status.textContent =
+    message + (historyView ? "Loading history…" : "Loading relationships…");
   post(
-    "/relationships/search",
+    historyView ? "/relationships/history" : "/relationships/search",
     query,
     ({ relationships, next }) => {
-      if (!relationships.length && cursors.length) {
-        cursors.pop();
+      if (!relationships.length && pages.length) {
+        pages.pop();
         return loadRelationships(message);
       }
       results.replaceChildren(...relationships.map(relationship));
       nextCursor = next;
-      byId("pager").hidden = !next && !cursors.length;
-      byId("previous").disabled = !cursors.length;
+      byId("pager").hidden = !next && !pages.length;
+      byId("previous").disabled = !pages.length;
       byId("next").disabled = !next;
+      if (historyView) {
+        status.textContent = relationships.length
+          ? "Read only · Page " +
+            (pages.length + 1) +
+            " · Newest revision first"
+          : "History is no longer available.";
+        return;
+      }
       status.textContent =
         message +
         (relationships.length
-          ? "Page " + (cursors.length + 1) + " · Newest decisions first"
+          ? "Page " + (pages.length + 1) + " · Newest decisions first"
           : "No " + filter + " relationships.");
     },
     () => {
-      status.textContent =
-        message +
-        "Could not load relationships. Refresh the view to try again.";
+      status.textContent = historyView
+        ? "Could not load history. Return to relationships to refresh the list."
+        : message +
+          "Could not load relationships. Refresh the view to try again.";
     },
   );
 }
@@ -271,6 +292,16 @@ function relationship(link) {
   const row = byId("relationship").content.cloneNode(true);
   for (const field of row.querySelectorAll("[data-field]"))
     field.textContent = link[field.dataset.field] ?? "Open-ended";
+  if (historyView) {
+    row.querySelector(".relationship-actions").remove();
+    row.querySelector(".revision-info").hidden = false;
+    row.querySelector(".historical").hidden = !link.superseded_at;
+    return row;
+  }
+  row.querySelector(".history").addEventListener("click", () => {
+    historyView = { id: link.id, pages: [] };
+    showPage();
+  });
   row
     .querySelector(".inspect")
     .addEventListener("click", () => openRecord(link.source_id));
@@ -382,16 +413,23 @@ reviewStatus.addEventListener("change", () => {
   browse("relationships");
 });
 byId("previous").addEventListener("click", () => {
-  cursors.pop();
-  browse("relationships");
-  reviewStatus.focus();
+  (historyView?.pages ?? cursors).pop();
+  showPage();
 });
 byId("next").addEventListener("click", () => {
   if (!nextCursor) return;
-  cursors.push(nextCursor);
-  browse("relationships");
-  reviewStatus.focus();
+  (historyView?.pages ?? cursors).push(nextCursor);
+  showPage();
 });
+byId("history-back").addEventListener("click", () => {
+  historyView = null;
+  showPage();
+});
+
+function showPage() {
+  browse(historyView ? "history" : "relationships");
+  (historyView ? byId("history-back") : reviewStatus).focus();
+}
 
 const detail = byId("detail-status");
 const forget = byId("forget");
