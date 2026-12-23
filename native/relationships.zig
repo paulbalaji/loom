@@ -118,26 +118,41 @@ pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
         at: ?Text = null,
         asOf: ?Text = null,
         limit: u8 = 20,
+        before: ?Text = null,
     }, alloc, body);
     if (r.limit == 0 or r.limit > 100 or std.meta.stringToEnum(Status, r.status) == null) return error.InvalidInput;
+    // Fixed-width UTC plus the immutable relationship ID breaks ties without
+    // depending on the boundary row still being present or pending.
+    if (r.before) |cursor| {
+        if (cursor.len != 24 + 32) return error.InvalidInput;
+        _ = try records.instant(alloc, cursor[0..24]);
+        for (cursor[24..]) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidInput;
+    }
     // Resolve review history at asOf independently of the validity interval.
     // A later rejection or correction must hide earlier matching revisions.
     return try db.query(alloc,
-        \\SELECT json_object('relationships',json_group_array(json_object(
-        \\ 'id',id,'revision',revision,'recorded_at',recorded_at,'status',status,
-        \\ 'source_id',source_id,'ordinal',ordinal,'kind',kind,'source_key',source_key,'title',title,'body',body,
-        \\ 'subject_id',subject_id,'subject',subject,'relation',relation,'object_id',object_id,'object',object,
-        \\ 'valid_from',valid_from,'valid_until',valid_until)))
-        \\FROM (
-        \\ SELECT r.*,s.kind,s.source_key,p.title,p.body
+        \\WITH page AS (
+        \\ SELECT r.rowid AS seq,r.recorded_at||r.id AS cursor
         \\ FROM relationships r JOIN sources s ON s.id=r.source_id
-        \\ JOIN passages p ON p.source_id=r.source_id AND p.ordinal=r.ordinal
         \\ WHERE r.status=?1 AND (?2='' OR ?2 IN (r.subject_id,r.object_id)) AND (?3='' OR r.relation=?3)
         \\ AND (?4='' OR (r.valid_from<=?4 AND (r.valid_until IS NULL OR r.valid_until>?4)))
         \\ AND (?5='' OR r.recorded_at<=?5) AND (s.superseded_at IS NULL OR (?5!='' AND s.superseded_at>?5))
         \\ AND NOT EXISTS(SELECT 1 FROM relationships n WHERE n.id=r.id AND n.revision>r.revision
         \\   AND (?5='' OR n.recorded_at<=?5))
-        \\ ORDER BY r.recorded_at DESC,r.rowid DESC LIMIT ?6
+        \\ AND (?7='' OR r.recorded_at||r.id < ?7)
+        \\ ORDER BY cursor DESC LIMIT ?6+1
+        \\)
+        \\SELECT json_object('next',CASE WHEN EXISTS(SELECT 1 FROM page LIMIT 1 OFFSET ?6) THEN min(cursor) END,
+        \\ 'relationships',json_group_array(json_object(
+        \\ 'id',id,'revision',revision,'recorded_at',recorded_at,'status',status,
+        \\ 'source_id',source_id,'ordinal',ordinal,'kind',kind,'source_key',source_key,'title',title,'body',body,
+        \\ 'subject_id',subject_id,'subject',subject,'relation',relation,'object_id',object_id,'object',object,
+        \\ 'valid_from',valid_from,'valid_until',valid_until)))
+        \\FROM (
+        \\ SELECT page.cursor,r.*,s.kind,s.source_key,p.title,p.body
+        \\ FROM page JOIN relationships r ON r.rowid=page.seq JOIN sources s ON s.id=r.source_id
+        \\ JOIN passages p ON p.source_id=r.source_id AND p.ordinal=r.ordinal
+        \\ ORDER BY page.cursor DESC LIMIT ?6
         \\)
     , &.{
         r.status,
@@ -146,5 +161,6 @@ pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
         if (r.at) |v| try records.instant(alloc, v) else "",
         if (r.asOf) |v| try records.instant(alloc, v) else "",
         try alloc.print("{d}", .{r.limit}),
+        r.before orelse "",
     }) orelse error.Sqlite;
 }

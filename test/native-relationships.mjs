@@ -23,7 +23,7 @@ const review = (api, { id, revision }, action, status = 200, fields = {}) =>
 const search = async (api, query = {}) =>
   (await api("/relationships/search", query)).relationships;
 
-test("only the owner can propose, review or search cited relationships", async (t) => {
+test("the search token cannot propose, review or list relationships", async (t) => {
   const api = await archive(t).start();
   const source = await api("/sources", note);
   const data = proposal(source);
@@ -69,8 +69,51 @@ test("only the owner can propose, review or search cited relationships", async (
     { entity: "Ada" },
     { at: "today" },
     { limit: 0 },
+    { before: "" },
+    { before: "x".repeat(56) },
+    { before: "2025-04-01T00:00:00.000Z" + "g".repeat(32) },
   ])
     await api("/relationships/search", query, 400);
+});
+
+test("a review between pages cannot skip pending links, including timestamp ties", async (t) => {
+  const service = archive(t);
+  const api = await service.start();
+  const source = await api("/sources", note);
+  const ids = [];
+  for (let i = 0; i < 101; i++) {
+    const row = await api(
+      "/relationships",
+      proposal(source, { subject_id: "person:" + i }),
+    );
+    ids.push(row.id);
+  }
+  // Use a single recorded instant so ordering cannot depend on the wall clock.
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec(
+      "UPDATE relationships SET recorded_at=(SELECT max(recorded_at) FROM relationships)",
+    );
+  } finally {
+    db.close();
+  }
+  ids.sort().reverse();
+  const page = (before) =>
+    api("/relationships/search", { status: "pending", limit: 100, before });
+  const first = await page();
+  assert.deepEqual(
+    first.relationships.map((row) => row.id),
+    ids.slice(0, 100),
+  );
+  assert.ok(first.next);
+  await review(api, first.relationships.at(-1), "approve");
+  const last = await page(first.next);
+  assert.deepEqual(
+    last.relationships.map((row) => row.id),
+    ids.slice(100),
+  );
+  assert.equal(last.next, null);
+  assert.equal((await page()).next, null);
 });
 
 test("exact IDs distinguish shared names and keep contradictory evidence separate from alias search", async (t) => {

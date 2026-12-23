@@ -209,8 +209,9 @@ em {
 }
 #views {
   display: flex;
+  flex-wrap: wrap;
   margin-top: 1.6rem;
-  gap: clamp(1rem, 4vw, 2rem);
+  gap: 0 clamp(0.7rem, 3vw, 2rem);
 }
 #views button {
   background: transparent;
@@ -224,6 +225,87 @@ em {
 #views button:hover {
   color: var(--rust);
   border-color: currentColor;
+}
+#relationship-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+#relationship-tools h1 {
+  overflow-wrap: anywhere;
+}
+#relationship-tools label {
+  width: min(100%, 12rem);
+  margin-block: 0.65rem 1rem;
+}
+#relationship-status,
+#review input {
+  margin-top: 0.4rem;
+}
+#pager,
+.decisions,
+#review .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin-top: 1.15rem;
+}
+#pager {
+  justify-content: space-between;
+}
+.decisions:empty {
+  display: none;
+}
+.evidence {
+  margin: 1.1rem 0 0.8rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--rust);
+}
+.decisions button:not([data-action="approve"]),
+#review-cancel {
+  background: transparent;
+  border-color: currentColor;
+  color: var(--ink);
+}
+.decisions button:hover,
+#review-cancel:hover {
+  color: white;
+  background: var(--rust);
+  border-color: var(--rust);
+}
+#review {
+  padding: clamp(0.9rem, 2.5vw, 1.4rem);
+  background: #eeeee6;
+  margin-top: 1rem;
+  border-left: 3px solid var(--ink);
+}
+#review fieldset {
+  margin: 0.65rem 0 0;
+  padding: 0;
+  border: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+#review legend,
+#review p {
+  line-height: 1.5;
+}
+#review legend {
+  padding: 0 0 0.9rem;
+}
+#review fieldset p {
+  font-size: 0.9rem;
+  color: var(--muted);
+  align-self: end;
+}
+#review p:not(:empty) {
+  margin-top: 0.7rem;
+}
+#review [role="alert"] {
+  color: var(--rust);
 }
 .version-info,
 #results article > .key {
@@ -434,6 +516,21 @@ code {
   }
 }
 @media (max-width: 420px) {
+  .decisions,
+  #review .row {
+    gap: 0.4rem;
+  }
+  .decisions button,
+  #review button {
+    padding-inline: 0.7rem;
+    font-size: 0.95rem;
+  }
+  #review input {
+    padding-inline: 0.5rem;
+  }
+  #views button {
+    font-size: 0.875rem;
+  }
   header:has(#lock:not([hidden])) .label {
     display: none;
   }
@@ -453,6 +550,12 @@ code {
   }
 }
 @media (max-width: 340px) {
+  #views {
+    column-gap: 0.5rem;
+  }
+  #views button {
+    font-size: 0.8rem;
+  }
   .filters {
     grid-template-columns: 1fr;
   }

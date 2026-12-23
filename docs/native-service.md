@@ -79,7 +79,11 @@ printf '%s\n' '{"status":"pending"}' > pending.json
 npm run loom:native -- relationships pending.json
 ```
 
-Check the claim against the returned passage and source ID. To approve it, put the relationship ID and exact revision you reviewed in `decision.json`.
+To review this proposal in the [private workspace](#access), open **Relationships** with `manage.token`. Check the pending claim against its cited passage, including both participant IDs and the validity dates. **View original** opens the exact source version. Return to the list and choose **Approve**, **Reject** or **Correct**. Confirm your decision separately. A correction stays pending until you approve it. To withdraw an approval, choose **Approved** in the status menu, then **Revoke** and confirm.
+
+If the source or revision changed, review the refreshed list. After an interrupted request, check the status before trying again. A decision may already have been saved.
+
+For CLI approval, put the relationship ID and exact revision you reviewed in `decision.json`. Skip this step if you approved the proposal in the workspace.
 
 ```json
 {"id":"REPLACE_WITH_RELATIONSHIP_ID","revision":1,"action":"approve"}
@@ -189,7 +193,7 @@ The retry queue holds up to 1,000 items per binding. Overflow rolls back the ent
 
 ## Access
 
-Start with `npm run dev:native -- --workspace` for search-only access. To inspect or delete originals, stop the service and run `npm run dev:native -- --manage`. This also creates a private `manage.token` file in the archive directory. Restarting without `--manage` disables that credential.
+Start with `npm run dev:native -- --workspace` for search-only access. To review relationships or inspect and delete originals, stop the service and run `npm run dev:native -- --manage`. This also creates a private `manage.token` file in the archive directory. Existing management tokens can now decide relationship reviews. Keep that credential private. Restarting without `--manage` disables it.
 
 Open the printed loopback address and paste the contents of `search.token` or, in management mode, `manage.token`. Keep `owner.token` out of the browser. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
 
@@ -199,7 +203,7 @@ For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its on
 
 ## HTTP contract
 
-Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original` and `/forget`. The owner CLI uses `owner.token`.
+Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original`, `/forget`, `/relationships/search` and `/relationships/review`. Only the owner CLI can submit new proposals using `owner.token`.
 
 | Route | Behavior |
 | --- | --- |
@@ -214,7 +218,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/sync/page`, `/sync/retry` | Commit a normalized page or retry one queued item. |
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
 | POST `/relationships`, `/relationships/review` | Propose a cited link or review its latest revision. See [Review relationships](#review-relationships). |
-| POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). |
+| POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). For the next page pass the returned `next` string as `before` with the same filters. A null `next` ends the list. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first matching passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |

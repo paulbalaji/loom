@@ -239,4 +239,158 @@ for (const engine of [chromium, webkit]) {
       );
     },
   );
+
+  test(
+    engine.name() +
+      " managers review cited relationships one revision at a time",
+    async (t) => {
+      const api = await archive(t).start({
+        LOOM_WORKSPACE: "1",
+        LOOM_MANAGE_TOKEN: manager,
+      });
+      const evidence = "Ada: I will speak at the Cedar meeting.";
+      const raw = "1/4/25 12:00 - Pat: Plans?\n1/4/25 12:01 - " + evidence;
+      const source = await api("/sources", {
+        kind: "whatsapp",
+        key: "plans",
+        raw,
+        dateOrder: "DMY",
+        offset: "+00:00",
+      });
+      const fields = {
+        subject: "Ada",
+        subject_id: "person:ada",
+        relation: "attending",
+        object: "Cedar meeting",
+        object_id: "event:cedar",
+        valid_from: "2025-04-01T12:00:00.000Z",
+        valid_until: note.until,
+      };
+      const proposal = { ...fields, source_id: source.id, ordinal: 1 };
+      // Keep another page of same-name participants with different IDs.
+      for (let i = 0; i < 10; i++)
+        await api("/relationships", {
+          ...proposal,
+          subject_id: "person:other-" + i,
+        });
+      const page = await openWorkspace(t, engine, api.url);
+      const { id, revision } = await api("/relationships", proposal);
+      const rows = page.locator("#results li");
+      const row = rows.filter({ hasText: fields.subject_id });
+      const action = (name) =>
+        row.locator("[data-action=" + name + "]").click();
+      const confirm = async (status = 200) => {
+        const [response] = await Promise.all([
+          page.waitForResponse(api.url + "/relationships/review"),
+          page.locator("#review-confirm").click(),
+        ]);
+        assert.equal(response.status(), status);
+        await page.locator("#review").waitFor({ state: "detached" });
+      };
+      await page.locator("#token").fill(manager);
+      await page.locator("#unlock").click();
+      await page.locator("#relationships").click();
+      await row.waitFor();
+      assert.equal(await rows.count(), 10);
+      await page.locator("#next").click();
+      await page.waitForFunction(
+        () => document.querySelectorAll("#results li").length === 1,
+      );
+      assert.ok(await page.locator("#next").isDisabled());
+      await page.locator("#previous").click();
+      await row.waitFor();
+      for (const key of [
+        "subject_id",
+        "object_id",
+        "valid_from",
+        "valid_until",
+      ])
+        assert.equal(
+          await row.locator("[data-field=" + key + "]").innerText(),
+          fields[key],
+        );
+      assert.equal(await row.locator(".evidence").innerText(), evidence);
+      assert.equal(await row.locator(".source-id").innerText(), source.id);
+      assert.equal(await row.locator(".ordinal").innerText(), "1");
+      await row.locator(".inspect").click();
+      await page.locator("#original").waitFor();
+      assert.equal(await page.locator("#original").textContent(), raw);
+      await page.locator("#back").click();
+
+      await action("approve");
+      await api("/relationships/review", {
+        id,
+        revision,
+        action: "correct",
+        ...fields,
+        object: "Cedar AGM",
+      });
+      await confirm(409);
+      await page
+        .locator("#status")
+        .filter({ hasText: /changed/i })
+        .waitFor();
+      await action("correct");
+      assert.equal(
+        await page.locator("#review input[name=object]").inputValue(),
+        "Cedar AGM",
+      );
+      await page.locator("#review input[name=relation]").fill("speaker");
+      await resize(page, "relationship correction");
+      await confirm();
+      await row.filter({ hasText: "speaker" }).waitFor();
+      await action("approve");
+      await confirm();
+      const status = page.locator("#relationship-status");
+      await status.selectOption("approved");
+      await row.filter({ hasText: "speaker" }).waitFor();
+      await action("revoke");
+      await confirm();
+      assert.deepEqual(
+        (await api("/relationships/search", {})).relationships,
+        [],
+      );
+
+      await status.selectOption("pending");
+      await rows.locator("[data-action=reject]").first().click();
+      await page.locator("#review-cancel").click();
+      assert.equal(
+        (await api("/relationships/search", { status: "rejected" }))
+          .relationships.length,
+        0,
+      );
+
+      // Simulate a lost reply after the service commits. The client must
+      // refresh the list before allowing another decision on these rows.
+      let writes = 0;
+      await page.route(api.url + "/relationships/review", async (route) => {
+        writes++;
+        await route.fetch();
+        await route.abort();
+      });
+      await rows.locator("[data-action=reject]").first().click();
+      await page.locator("#review-confirm").click();
+      await page
+        .locator("#status")
+        .filter({ hasText: /could not be verified/i })
+        .waitFor();
+      await page.waitForFunction(
+        () => document.querySelectorAll("#results li").length === 9,
+      );
+      assert.equal(writes, 1);
+      await status.selectOption("rejected");
+      await rows.first().waitFor();
+      assert.equal(await rows.count(), 1);
+      assert.equal(await rows.locator("[data-action=approve]").count(), 0);
+      await rows.locator("[data-action=correct]").first().click();
+      await page.locator("#review input[name=subject]").fill("Private draft");
+      await lock(page);
+      assert.equal(await page.locator("#review").count(), 0);
+      await page.locator("#token").fill(reader);
+      await page.locator("#unlock").click();
+      await rows.first().waitFor();
+      assert.equal(await page.locator("#relationships").isVisible(), false);
+      assert.equal(await page.locator("[data-action]:visible").count(), 0);
+    },
+  );
 }

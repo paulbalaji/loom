@@ -104,9 +104,24 @@
           <nav id="views" hidden aria-label="Archive views">
             <button id="find" aria-pressed="true">Search</button>
             <button id="activity" aria-pressed="false">Recent activity</button>
+            <button id="relationships" aria-pressed="false">
+              Relationships
+            </button>
           </nav>
           <h1 id="heading">Search your <em>archive.</em></h1>
           <h1 id="recent" hidden>Recent <em>activity.</em></h1>
+          <div id="relationship-tools" hidden>
+            <h1>Review <em>relationships.</em></h1>
+            <label
+              >Review status
+              <select id="relationship-status" autocomplete="off">
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="revoked">Revoked</option>
+              </select>
+            </label>
+          </div>
           <form id="search" role="search" autocomplete="off" spellcheck="false">
             <div class="row">
               <input
@@ -150,6 +165,10 @@
           </form>
           <p role="status" id="status"></p>
           <ol id="results" aria-label="Passages"></ol>
+          <nav id="pager" hidden aria-label="Relationship pages">
+            <button id="previous">← Previous</button>
+            <button id="next">Next →</button>
+          </nav>
         </div>
         <section id="inspector" hidden aria-label="Source inspection">
           <button id="back" class="link">← Back to results</button>
@@ -222,6 +241,88 @@
           <p class="key" dir="auto"></p>
         </article>
       </li>
+    </template>
+    <template id="relationship">
+      <li>
+        <div class="stamp">
+          <span class="label" data-field="status"></span>
+          <span>Revision <span data-field="revision"></span></span>
+        </div>
+        <article>
+          <h2>
+            <bdi data-field="subject"></bdi>
+            <em dir="auto" data-field="relation"></em>
+            <bdi data-field="object"></bdi>
+          </h2>
+          <dl>
+            <dt>Subject ID</dt>
+            <dd><code data-field="subject_id"></code></dd>
+            <dt>Object ID</dt>
+            <dd><code data-field="object_id"></code></dd>
+            <dt>Valid from</dt>
+            <dd data-field="valid_from"></dd>
+            <dt>Valid until</dt>
+            <dd data-field="valid_until"></dd>
+          </dl>
+          <blockquote
+            class="evidence excerpt"
+            dir="auto"
+            data-field="body"
+          ></blockquote>
+          <p class="version-info">
+            <bdi data-field="title"></bdi> · Ordinal
+            <span class="ordinal" data-field="ordinal"></span>
+          </p>
+          <p class="version-info">
+            Source ID <code class="source-id" data-field="source_id"></code>
+          </p>
+          <button class="inspect link">View original</button>
+          <div class="decisions">
+            <button data-action="approve">Approve</button>
+            <button data-action="reject">Reject</button>
+            <button data-action="revoke">Revoke</button>
+            <button data-action="correct">Correct</button>
+          </div>
+        </article>
+      </li>
+    </template>
+    <template id="decision">
+      <form
+        id="review"
+        autocomplete="off"
+        spellcheck="false"
+        aria-labelledby="decision-title"
+      >
+        <h2 id="decision-title"></h2>
+        <fieldset>
+          <legend>Correct the claim. The cited passage stays the same.</legend>
+          <label
+            >Subject<input name="subject" required maxlength="256"
+          /></label>
+          <label
+            >Subject ID<input name="subject_id" required maxlength="256"
+          /></label>
+          <label>Object<input name="object" required maxlength="256" /></label>
+          <label
+            >Object ID<input name="object_id" required maxlength="256"
+          /></label>
+          <label
+            >Relationship<input name="relation" required maxlength="256"
+          /></label>
+          <p>
+            Use distinct IDs such as person:ada, organization:loom or
+            event:spring. Enter UTC times like 2026-04-01T09:00:00Z.
+          </p>
+          <label>Valid from<input name="valid_from" required /></label>
+          <label>Valid until (optional)<input name="valid_until" /></label>
+        </fieldset>
+        <p id="decision-note"></p>
+        <p role="alert"></p>
+        <div class="row">
+          <button type="button" id="review-cancel">Cancel</button>
+          <button type="button" id="review-confirm"></button>
+        </div>
+      </form>
     </template>
   </body>
 </html>

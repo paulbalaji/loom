@@ -4,6 +4,9 @@ const form = byId("search");
 const results = byId("results");
 const status = byId("status");
 const notice = byId("notice");
+const listing = byId("listing");
+const reviewStatus = byId("relationship-status");
+const pageSize = 10;
 const here =
   location.protocol === "http:" &&
   ["127.0.0.1", "localhost"].includes(location.hostname) &&
@@ -15,7 +18,9 @@ const date = new Intl.DateTimeFormat("en-GB", {
 let token = "";
 let pending;
 let manage = false;
-let activity = false;
+let view = "find";
+const cursors = [];
+let nextCursor;
 let target;
 let confirmation;
 
@@ -43,10 +48,16 @@ function clearRecord() {
 }
 
 function lock(message = "") {
+  if (listing.inert && !message)
+    message = "Review interrupted. Check the latest decision after unlocking.";
   pending?.abort();
   pending = null;
   token = input.value = "";
-  manage = activity = false;
+  manage = listing.inert = false;
+  view = "find";
+  cursors.length = 0;
+  nextCursor = null;
+  reviewStatus.value = "pending";
   clearRecord();
   form.reset();
   results.replaceChildren();
@@ -99,6 +110,7 @@ async function post(path, body, done, fail) {
 }
 
 function row(hit) {
+  const activity = view === "activity";
   const item = byId(activity ? "version" : "passage").content.cloneNode(true);
   const set = (selector, value) => {
     item.querySelector(selector).textContent = value;
@@ -135,17 +147,21 @@ function row(hit) {
   return item;
 }
 
-function browse(recent = false, message = "") {
-  if (!here || !token || (recent && !manage)) return;
+function browse(next = "find", message = "") {
+  if (!here || !token || listing.inert || (next !== "find" && !manage)) return;
   clearRecord();
-  activity = recent;
-  byId("listing").hidden = false;
-  byId("find").setAttribute("aria-pressed", String(!activity));
-  byId("activity").setAttribute("aria-pressed", String(activity));
-  form.hidden = byId("heading").hidden = activity;
-  byId("recent").hidden = !activity;
-  results.setAttribute("aria-label", activity ? "Source versions" : "Passages");
+  view = next;
+  listing.hidden = false;
+  for (const button of byId("views").children)
+    button.setAttribute("aria-pressed", String(button.id === view));
+  form.hidden = byId("heading").hidden = view !== "find";
+  byId("recent").hidden = view !== "activity";
+  byId("relationship-tools").hidden = view !== "relationships";
+  byId("pager").hidden = true;
   results.replaceChildren();
+  if (view === "relationships") return loadRelationships(message);
+  const activity = view === "activity";
+  results.setAttribute("aria-label", activity ? "Source versions" : "Passages");
   const opening = !byId("gate").hidden;
   if (opening) notice.textContent = "Unlocking…";
   else status.textContent = activity ? "Loading activity…" : "Searching…";
@@ -217,17 +233,176 @@ function browse(recent = false, message = "") {
   );
 }
 
+function loadRelationships(message) {
+  const filter = reviewStatus.value;
+  const query = { status: filter, limit: pageSize };
+  if (cursors.length) query.before = cursors.at(-1);
+  nextCursor = null;
+  results.setAttribute("aria-label", "Relationships");
+  status.textContent = message + "Loading relationships…";
+  post(
+    "/relationships/search",
+    query,
+    ({ relationships, next }) => {
+      if (!relationships.length && cursors.length) {
+        cursors.pop();
+        return loadRelationships(message);
+      }
+      results.replaceChildren(...relationships.map(relationship));
+      nextCursor = next;
+      byId("pager").hidden = !next && !cursors.length;
+      byId("previous").disabled = !cursors.length;
+      byId("next").disabled = !next;
+      status.textContent =
+        message +
+        (relationships.length
+          ? "Page " + (cursors.length + 1) + " · Newest decisions first"
+          : "No " + filter + " relationships.");
+    },
+    () => {
+      status.textContent =
+        message +
+        "Could not load relationships. Refresh the view to try again.";
+    },
+  );
+}
+
+function relationship(link) {
+  const row = byId("relationship").content.cloneNode(true);
+  for (const field of row.querySelectorAll("[data-field]"))
+    field.textContent = link[field.dataset.field] ?? "Open-ended";
+  row
+    .querySelector(".inspect")
+    .addEventListener("click", () => openRecord(link.source_id));
+  const allowed = {
+    pending: ["approve", "reject", "correct"],
+    approved: ["revoke", "correct"],
+    rejected: ["correct"],
+    revoked: [],
+  }[link.status];
+  for (const button of row.querySelectorAll("[data-action]")) {
+    if (!allowed.includes(button.dataset.action)) button.remove();
+    else button.addEventListener("click", () => review(link, button));
+  }
+  return row;
+}
+
+function review(link, button) {
+  byId("review")?.remove();
+  const action = button.dataset.action;
+  const correct = action === "correct";
+  const panel = byId("decision").content.firstElementChild.cloneNode(true);
+  const fields = panel.querySelector("fieldset");
+  fields.hidden = fields.disabled = !correct;
+  if (correct) {
+    for (const field of fields.elements) field.value = link[field.name] ?? "";
+  }
+  const [note, label] = {
+    approve: [
+      "This claim will appear in approved relationships.",
+      "Confirm approval",
+    ],
+    reject: [
+      "This claim will move to rejected relationships.",
+      "Confirm rejection",
+    ],
+    revoke: [
+      "Revocation is final. The relationship will no longer be approved.",
+      "Confirm revocation",
+    ],
+    correct: [
+      "This correction returns to pending and needs fresh approval.",
+      "Save as pending",
+    ],
+  }[action];
+  panel.querySelector("h2").textContent =
+    button.textContent + " revision " + link.revision + "?";
+  panel.querySelector("#decision-note").textContent = note;
+  const cancel = panel.querySelector("#review-cancel");
+  cancel.addEventListener("click", () => {
+    panel.remove();
+    button.focus();
+  });
+  const confirm = panel.querySelector("#review-confirm");
+  confirm.textContent = label;
+  confirm.addEventListener("click", () => {
+    if (listing.inert || !panel.isConnected || !panel.reportValidity()) return;
+    const request = { id: link.id, revision: link.revision, action };
+    if (correct) {
+      for (const field of fields.elements) {
+        const value = field.value.trim();
+        if (value || field.name !== "valid_until") request[field.name] = value;
+      }
+    }
+    // Keep Lock outside the disabled list. An interrupted write may have
+    // committed, so never offer to repeat it without fetching fresh revisions.
+    listing.inert = true;
+    confirm.textContent = "Saving…";
+    function refresh(message) {
+      listing.inert = false;
+      browse("relationships", message);
+      reviewStatus.focus();
+    }
+    post(
+      "/relationships/review",
+      request,
+      () => {
+        if (correct) {
+          cursors.length = 0;
+          reviewStatus.value = "pending";
+        }
+        refresh(
+          correct ? "Correction saved for approval. " : "Decision saved. ",
+        );
+      },
+      (code) => {
+        if (correct && code === 400) {
+          listing.inert = false;
+          confirm.textContent = label;
+          panel.querySelector('[role="alert"]').textContent =
+            "Check names, distinct IDs and UTC dates. The end must follow the start.";
+          confirm.focus();
+        } else {
+          refresh(
+            code === 409
+              ? "This relationship or its source changed. Review the latest version. "
+              : "The decision could not be verified. Check its current status. ",
+          );
+        }
+      },
+    );
+  });
+  panel.addEventListener("submit", (event) => event.preventDefault());
+  button.parentElement.after(panel);
+  (correct ? fields.elements[0] : cancel).focus();
+}
+
+reviewStatus.addEventListener("change", () => {
+  cursors.length = 0;
+  browse("relationships");
+});
+byId("previous").addEventListener("click", () => {
+  cursors.pop();
+  browse("relationships");
+  reviewStatus.focus();
+});
+byId("next").addEventListener("click", () => {
+  if (!nextCursor) return;
+  cursors.push(nextCursor);
+  browse("relationships");
+  reviewStatus.focus();
+});
+
 const detail = byId("detail-status");
 const forget = byId("forget");
 
 function openRecord(id) {
   if (!manage) return;
   results.replaceChildren();
-  byId("listing").hidden = true;
+  listing.hidden = true;
   byId("inspector").hidden = false;
-  byId("back").textContent = activity
-    ? "← Back to activity"
-    : "← Back to results";
+  byId("back").textContent =
+    "← Back to " + (view === "find" ? "results" : view);
   byId("back").focus();
   detail.textContent = "Loading original…";
   post(
@@ -326,10 +501,10 @@ byId("confirm").addEventListener("click", () => {
     ({ deleted, versions }) => {
       if (!deleted) throw new Error();
       browse(
-        activity,
+        view,
         "Deleted " + versions + (versions === 1 ? " version. " : " versions. "),
       );
-      byId(activity ? "activity" : "find").focus();
+      byId(view).focus();
     },
     (code) => {
       byId("back").disabled = false;
@@ -342,11 +517,18 @@ byId("confirm").addEventListener("click", () => {
   );
 });
 byId("back").addEventListener("click", () => {
-  browse(activity);
-  byId(activity ? "activity" : "find").focus();
+  browse(view);
+  byId(view).focus();
 });
-byId("find").addEventListener("click", () => browse());
-byId("activity").addEventListener("click", () => browse(true));
+for (const button of byId("views").children) {
+  button.addEventListener("click", () => {
+    if (button.id === "relationships") {
+      cursors.length = 0;
+      reviewStatus.value = "pending";
+    }
+    browse(button.id);
+  });
+}
 
 function unlock() {
   token = input.value.trim();

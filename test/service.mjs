@@ -286,7 +286,13 @@ test("management is opt-in, same-origin and limited to review and erasure", asyn
   await post("/activity", {}, 400, manager, "https://example.test");
   await post("/search", {}, 200, reader);
   await post("/search", {}, 200);
-  for (const path of ["/activity", "/original", "/forget"]) {
+  for (const path of [
+    "/activity",
+    "/original",
+    "/forget",
+    "/relationships/search",
+    "/relationships/review",
+  ]) {
     await post(path, {}, 401, reader);
     await post(path, {}, 401, owner);
     await api(path, {}, 401, manager);
@@ -297,13 +303,47 @@ test("management is opt-in, same-origin and limited to review and erasure", asyn
     "/identity",
     "/briefing/due",
     "/relationships",
-    "/relationships/search",
   ])
     await post(path, {}, 401);
   await post("/activity", { limit: 200 }, 400);
   const { id } = await api("/sources", note);
   const original = await post("/original", { id }, 200);
   assert.equal(original.original.raw, note.raw);
+  const pending = await api("/relationships", {
+    source_id: id,
+    ordinal: 0,
+    subject_id: "person:ada",
+    subject: "Ada",
+    relation: "attending",
+    object_id: "event:cedar",
+    object: "Cedar Pier",
+    valid_from: note.at,
+  });
+  const listed = await post(
+    "/relationships/search",
+    { status: "pending" },
+    200,
+  );
+  assert.equal(listed.relationships[0].body, note.raw);
+  const decision = {
+    id: pending.id,
+    revision: pending.revision,
+    action: "approve",
+  };
+  await post("/relationships/review", decision, 401, manager, null);
+  await post("/relationships/review", decision, 401, manager, api.url, null);
+  await post(
+    "/relationships/review",
+    decision,
+    400,
+    manager,
+    "https://example.test",
+  );
+  assert.equal(
+    (await post("/relationships/review", decision, 200)).status,
+    "approved",
+  );
+  await post("/relationships/review", decision, 409);
   const { confirm } = await post("/forget", target, 200);
   const latest = await api("/sources", { ...note, raw: "Updated" });
   await post("/forget", { ...target, confirm }, 409);

@@ -137,6 +137,7 @@ for (const version of [1, 2, 3])
     assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
     assert.deepEqual(await recovered("/relationships/search", {}), {
       relationships: [],
+      next: null,
     });
     await recovered("/embeddings", {
       source_id: id,
