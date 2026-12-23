@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Failure, type Chat, type Env, type Search } from "./types.ts";
 import type { Hit } from "./memory";
 
-async function post(
+export async function post(
   url: string,
   data: unknown,
   headers: Record<string, string> = {},
@@ -33,25 +33,46 @@ export async function embed(model: string, input: string[]) {
   return embeddings;
 }
 
+const chatReply = z.object({
+  message: z.object({ content: z.string().min(1).max(16000) }),
+});
+const omlxReply = z.object({
+  choices: z.tuple([chatReply.extend({ finish_reason: z.literal("stop") })]),
+});
+
 export async function generate(
   env: Env,
-  chat: Chat,
+  chat: Question,
   system: string,
   input: unknown,
 ) {
   const content = JSON.stringify(input);
   const message = { role: "user", content };
+  const messages = [{ role: "system", content: system }, message];
+  if (chat.provider === "omlx") {
+    try {
+      const response = await post("http://127.0.0.1:8000/v1/chat/completions", {
+        model: chat.model,
+        stream: false,
+        max_tokens: 800,
+        response_format: { type: "json_object" },
+        chat_template_kwargs: { enable_thinking: false },
+        messages,
+      });
+      return omlxReply.parse(response).choices[0].message.content;
+    } catch {
+      throw new Failure(502, "Model unavailable");
+    }
+  }
   if (chat.provider === "ollama" && env.OLLAMA_CHAT_MODEL) {
     const response = await post("http://127.0.0.1:11434/api/chat", {
       model: env.OLLAMA_CHAT_MODEL,
       stream: false,
       format: "json",
       think: false,
-      messages: [{ role: "system", content: system }, message],
+      messages,
     });
-    return z
-      .object({ message: z.object({ content: z.string().min(1).max(16000) }) })
-      .parse(response).message.content;
+    return chatReply.parse(response).message.content;
   }
   if (
     chat.provider === "anthropic" &&
@@ -132,9 +153,14 @@ function parse(text: string): unknown {
 // units, what a number refers to, and claims written entirely in words.
 const numberToken = /(?:(?<!\p{Nd})[+−-])?[.,]?\p{Nd}+(?:[.,]\p{Nd}+)*/gu;
 
-// Only the native read-only client supplies a time scope. Keep the public
-// chat schema unchanged so a saved thread cannot silently ignore a filter.
-type Question = Chat & { scope?: Pick<Search, "asOf" | "from" | "until"> };
+// The native client can select oMLX and supply a read-only time scope.
+// Neither option is part of the public Worker chat schema.
+type Question = (
+  | Chat
+  | { provider: "omlx"; model: string; message: string }
+) & {
+  scope?: Pick<Search, "asOf" | "from" | "until">;
+};
 
 function timeContext(chat: Question) {
   return chat.scope
