@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 8 to schema 9 in one transaction. Older binaries cannot open schema 9. Subjects saved before schema 7 remain unconfirmed. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 9 to schema 10 in one transaction. Older binaries cannot open schema 10. Subjects saved before schema 7 remain unconfirmed. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -144,7 +144,37 @@ A deferred update pauses delivery while the last known revision is uncertain. A 
 
 Erasing the event deletes its linked reminders across all revisions, including receipts. An erased cursor returns 404. Restart the list from the beginning. Restoring an older backup restores that snapshot's events and reminders together.
 
+### Review calendar changes
+
+Use the owner CLI after importing a calendar update. The list shows reminders cancelled by sync and those paused for unreadable or oversized updates. Manual cancellations and acknowledgements stay off the list. During the upgrade Loom can identify existing pauses. It cannot distinguish old automatic cancellations from manual ones, so it leaves both out.
+
+```sh
+npm run loom:native -- reminder-changes
+npm run loom:native -- reminder-change r3
+```
+
+The first command returns up to ten notices ordered by reminder ID. Pass `next` as the final argument for another page. A notice tracks the most recent revision, even if the invitation changed several times. The second command checks the original records and shows only the title and UTC times of the two invitations alongside the notice. Review these in a private terminal.
+
+| Reason | What to check |
+| --- | --- |
+| `changed` | Compare `previous` with `current`. When both summaries match, `details_changed` says whether any other archived content changed. It is false if the invitation returned to its original content. |
+| `removed` | The old reminder was cancelled. There is no current invitation. |
+| `deferred` | Sync has an unresolved update. The last known `current_source_id` may be outdated. The comparison leaves `current` null. |
+
+Use the notice's `token` to choose **one** action. To clear only the notice, run `npm run loom:native -- review-reminder r3 TOKEN`. A paused reminder stays paused until sync resolves the update. A cancelled reminder stays cancelled.
+
+For a changed invitation with a confirmed start, you can instead create a new reminder and clear the notice in one transaction. Choose an unused ID and a lead time in minutes.
+
+```sh
+npm run loom:native -- replace-reminder r3 TOKEN r4 15
+npm run loom:native -- reminder r4
+```
+
+A newer revision invalidates the token. On a conflict, read the notice again before deciding. If the response was lost, check the new ID first. A successful replacement consumes the token, so repeating it returns a conflict. A failed replacement leaves the notice available. There is no automatic rescheduling. Erasure removes notices with the linked reminders. Restoring a backup also restores the review state at that snapshot.
+
 ## Daily briefing
+
+While a calendar update is deferred, both scheduled and on-demand briefings omit the uncertain meeting. The optional `deferred` count covers only matching calendar entries in that window. A successful sync retry makes a confirmed meeting eligible again. Use an on-demand briefing to check the corrected day.
 
 The on-demand `briefing` command reads the latest versions. To opt in to scheduled output, keep this command running in a private terminal alongside the service.
 
@@ -392,6 +422,10 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/reminders/event` | Owner only. Accepts `id`, a synced calendar `source_id` and integer `minutes`. Returns `id` and `due`. A new reminder on a superseded or deferred revision returns 409. |
 | POST `/reminders/status` | Owner only. Accepts `id`. Returns `id`, `due`, `state` and `ready`. Unknown IDs return 404. |
 | POST `/reminders/list`, POST `/inbox` | Owner only. Optional `after` ID. Returns `items` with ID, due time, body and readiness, plus a `next` cursor. The inbox includes only due items. |
+| POST `/reminders/changes` | Owner only. Optional exclusive `after` ID. Returns `items` and `next`. Each notice includes `id`, `due`, `state`, `reason`, `source_id`, `current_source_id` and `token`. |
+| POST `/reminders/change` | Owner only. Accepts `id`. Returns the notice plus verified `previous` and `current` summaries. No open notice returns 404. |
+| POST `/reminders/review` | Owner only. Clears the notice matching `id` and `token`. A stale or consumed token returns 409. |
+| POST `/reminders/replace` | Owner only. Accepts `id`, `token`, `new_id` and `minutes`. Returns the new `id` and `due`. A conflict rolls back both changes. |
 | POST `/ack`, POST `/reminders/cancel` | Owner only. Accepts `id`. Returns `id` and state (`acknowledged` or `cancelled`). Early acknowledgement or an incompatible state returns 409. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first matching passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |

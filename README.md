@@ -94,7 +94,7 @@ With a model selected, Loom makes up to two generation requests. It checks each 
 
 ## Reminders and actions
 
-The Zig service has its own [owner-only reminder inbox](docs/native-service.md#local-reminders). Use `npm run loom:native -- inbox` to catch up after downtime. The following commands use the Worker.
+The Zig service has its own [owner-only reminder inbox](docs/native-service.md#local-reminders). Use `npm run loom:native -- inbox` to catch up after downtime. After a calendar import, [review changed invitations](docs/native-service.md#review-calendar-changes) with `npm run loom:native -- reminder-changes`. The following commands use the Worker.
 
 ```sh
 npm run loom -- remind 2030-05-01T09:00:00Z 'Collect telescope'
