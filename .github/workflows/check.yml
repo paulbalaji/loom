@@ -17,6 +17,7 @@ jobs:
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps ziglang==0.17.1
           echo "ZIG=$RUNNER_TEMP/loom-zig/ziglang/zig" >> "$GITHUB_ENV"
+      - run: npm ci
       - run: npm run test:native
 
   prototype:

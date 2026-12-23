@@ -23,7 +23,7 @@ const file = join(
   process.platform === "darwin" ? "loom_cosine.dylib" : "loom_cosine.so",
 );
 mkdirSync("dist", { recursive: true });
-run("fmt", "--check", "native/cosine.zig");
+run("fmt", "--check", "native/cosine.zig", "native/fusion.zig");
 run("test", "native/cosine.zig");
 run(
   "build-lib",

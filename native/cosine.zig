@@ -1,4 +1,8 @@
 const std = @import("std");
+comptime {
+    _ = @import("fusion.zig");
+}
+
 const width = @sizeOf(f64);
 const max_bytes = 8192 * width;
 
