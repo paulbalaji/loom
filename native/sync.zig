@@ -133,8 +133,7 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
         (page.removed != null and removed.len != 1))) return error.InvalidInput;
     for (page.items) |item| if (item.original) |encoded| try validateOriginal(alloc, encoded);
     if (page.expected) |expected| {
-        if (expected.len != 64) return error.InvalidInput;
-        for (expected) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidInput;
+        if (!records.lowerHex(expected, 64)) return error.InvalidInput;
     }
     // Chaining the prior checkpoint into the page digest makes only the last
     // committed request replayable, including after a lost HTTP response.
@@ -161,7 +160,9 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
             if (delayed) |d| {
                 if (!std.mem.eql(u8, d.reason, "oversize") and !std.mem.eql(u8, d.reason, "unreadable")) return error.InvalidInput;
             }
-            if (retrying and try db.query(alloc, "SELECT 1 FROM sync_deferred WHERE source_key=?", &.{key}) == null) return error.Conflict;
+            const calendar = std.mem.eql(u8, page.provider, "calendar");
+            const was_deferred = (calendar or retrying) and try db.query(alloc, "SELECT 1 FROM sync_deferred WHERE source_key=?", &.{key}) != null;
+            if (retrying and !was_deferred) return error.Conflict;
             if (try db.query(alloc, "SELECT 1 FROM sync_exclusions WHERE source_key=?", &.{key}) != null) {
                 excluded += 1;
             } else if (delayed) |d| {
@@ -169,13 +170,13 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
                     \\INSERT INTO sync_deferred(source_key,provider,account,remote_id,reason,attempts) VALUES(?,?,?,?,?,1)
                     \\ON CONFLICT(source_key) DO UPDATE SET reason=excluded.reason,attempts=attempts+1
                 , &.{ key, page.provider, &account, remote, d.reason });
+                if (calendar and !was_deferred) try refreshNotices(db, key, true);
             } else {
-                if (i < page.items.len) {
-                    if (try store(db, alloc, key, page.items[i], checkpoint)) inserted += 1;
-                } else {
-                    try db.retire(alloc, "document", key);
-                }
+                const importing = i < page.items.len;
+                const changed = if (importing) try store(db, alloc, key, page.items[i], checkpoint) else try db.retire(alloc, "document", key);
+                if (importing and changed) inserted += 1;
                 try db.run("DELETE FROM sync_deferred WHERE source_key=?", &.{key});
+                if (calendar and (changed or was_deferred)) try refreshNotices(db, key, false);
             }
         }
         if (pending.len != 0 and try db.query(alloc, "SELECT 1 FROM sync_deferred WHERE provider=? AND account=? LIMIT 1 OFFSET 1000", &.{ page.provider, &account }) != null) return error.Conflict;
@@ -187,4 +188,16 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
     const result = try records.json(alloc, .{ .checkpoint = checkpoint, .inserted = inserted, .excluded = excluded, .replayed = replayed });
     try db.exec("COMMIT");
     return result;
+}
+
+// Keep one notice per reminder. A new version can change the proposed
+// replacement even if the reminder was cancelled several revisions ago.
+// A resolved deferral with no edit leaves the original reminder pending.
+fn refreshNotices(db: *Archive, key: Text, paused: bool) !void {
+    try db.run(
+        \\UPDATE reminders SET review_token=CASE
+        \\ WHEN state='cancelled' OR ?2='deferred' THEN lower(hex(randomblob(16))) END
+        \\WHERE (review_token IS NOT NULL OR state='pending')
+        \\ AND source_id IN (SELECT id FROM sources WHERE kind='document' AND source_key=?1)
+    , &.{ key, if (paused) "deferred" else "resolved" });
 }

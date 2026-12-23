@@ -150,6 +150,23 @@ const schema_v9 =
     \\PRAGMA user_version=9;
 ;
 
+// Only a live cancellation can be attributed to sync. Old cancellations
+// could be manual, but existing deferred updates are unambiguous.
+const schema_v10 =
+    \\ALTER TABLE reminders ADD COLUMN review_token TEXT CHECK(review_token IS NULL OR
+    \\ (source_id IS NOT NULL AND state!='acknowledged' AND length(review_token)=32 AND review_token NOT GLOB '*[^0-9a-f]*'));
+    \\CREATE INDEX reminder_changes ON reminders(id) WHERE review_token IS NOT NULL;
+    \\UPDATE reminders SET review_token=lower(hex(randomblob(16)))
+    \\ WHERE state='pending' AND source_id IN (
+    \\ SELECT s.id FROM sources s JOIN sync_deferred d USING(source_key)
+    \\ WHERE s.kind='document' AND s.superseded_at IS NULL AND d.provider='calendar');
+    \\CREATE TRIGGER mark_event_review BEFORE UPDATE OF superseded_at ON sources
+    \\ WHEN OLD.superseded_at IS NULL AND NEW.superseded_at IS NOT NULL BEGIN
+    \\ UPDATE reminders SET review_token=lower(hex(randomblob(16))) WHERE source_id=OLD.id AND state='pending';
+    \\END;
+    \\PRAGMA user_version=10;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -175,7 +192,7 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5,6,7,8,9)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version BETWEEN 1 AND 10
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
@@ -192,13 +209,16 @@ pub const Archive = struct {
             \\   AND (user_version<9 OR (
             \\     EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='cancel_event_reminders' AND tbl_name='sources')
             \\     AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('reminders') WHERE "from"='source_id' AND "table"='sources' AND "to"='id' AND on_delete='CASCADE')))
+            \\   AND (user_version<10 OR (
+            \\     EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='mark_event_review' AND tbl_name='sources')
+            \\     AND EXISTS(SELECT 1 FROM pragma_table_info('reminders') WHERE name='review_token' AND type='TEXT')))
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         const version = if (std.mem.eql(u8, state, "empty")) 0 else try std.fmt.parseInt(usize, state, 10);
-        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5, schema_v6, schema_v7, schema_v8, schema_v9 };
+        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5, schema_v6, schema_v7, schema_v8, schema_v9, schema_v10 };
         for (migrations[version..]) |migration| try self.exec(migration);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
@@ -276,10 +296,11 @@ pub const Archive = struct {
     }
 
     /// End current visibility in the caller's transaction. Keep the citation.
-    pub fn retire(self: *Archive, alloc: Allocator, kind: []const u8, key: []const u8) !void {
+    pub fn retire(self: *Archive, alloc: Allocator, kind: []const u8, key: []const u8) !bool {
         const at = try self.nextTime(alloc, kind, key);
         defer alloc.free(at);
         try self.run("UPDATE sources SET superseded_at=? WHERE kind=? AND source_key=? AND superseded_at IS NULL", &.{ at, kind, key });
+        return sqlite3_changes(self.db) != 0;
     }
 
     /// The caller commits the complete page together with its checkpoint.
@@ -353,7 +374,7 @@ test "versions survive restart, exact replay cannot revert an edit, and erasure 
     try expectValue(&db, "SELECT superseded_at FROM sources WHERE id='a'", "3000-01-01T00:00:00.000Z");
     try expectValue(&db, "SELECT count(*) FROM fulltext WHERE fulltext MATCH 'cafe AND alex'", "2");
     try db.exec("BEGIN IMMEDIATE");
-    try db.retire(alloc, "note", "O'Hara");
+    try testing.expect(try db.retire(alloc, "note", "O'Hara"));
     try db.exec("COMMIT");
     try expectValue(&db, "SELECT superseded_at FROM sources WHERE id='b'", "3000-01-01T00:00:00.001Z");
     try testing.expect(try db.put(alloc, "c", "third", "note", "O'Hara", fixture));
@@ -405,7 +426,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=10");
+    try db.exec("PRAGMA user_version=11");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));

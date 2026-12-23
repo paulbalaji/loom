@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(version)
+    ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -94,7 +94,9 @@ function verify(db) {
   if (version >= 8)
     tables.set(
       "reminders",
-      "id,due,body,body_digest,state" + (version >= 9 ? ",source_id" : ""),
+      "id,due,body,body_digest,state" +
+        (version >= 9 ? ",source_id" : "") +
+        (version >= 10 ? ",review_token" : ""),
     );
   const columns = db.prepare(
     "SELECT name FROM pragma_table_info(?) ORDER BY cid",
@@ -139,7 +141,16 @@ function verify(db) {
             `SELECT 1 FROM pragma_foreign_key_list('reminders')
              WHERE "from"='source_id' AND "table"='sources' AND "to"='id' AND on_delete='CASCADE'`,
           )
-          .get()))
+          .get())) ||
+    (version >= 10 &&
+      !db
+        .prepare(
+          `SELECT 1 FROM sqlite_schema
+           WHERE type='trigger' AND tbl_name='sources' AND name='mark_event_review'
+             AND EXISTS (SELECT 1 FROM pragma_index_list('reminders')
+                         WHERE name='reminder_changes' AND partial=1)`,
+        )
+        .get())
   )
     throw new BackupError("Incomplete native schema.");
   if (
@@ -149,12 +160,19 @@ function verify(db) {
     throw new BackupError("Native integrity check failed.");
 
   if (version >= 8) {
-    for (const { body, body_digest } of db
-      .prepare("SELECT body,body_digest FROM reminders")
+    for (const { body, body_digest, review_token } of db
+      .prepare(
+        version >= 10
+          ? "SELECT body,body_digest,review_token FROM reminders"
+          : "SELECT body,body_digest,NULL AS review_token FROM reminders",
+      )
       .iterate()) {
       if (
         typeof body_digest !== "string" ||
         !/^[0-9a-f]{64}$/.test(body_digest) ||
+        (review_token !== null &&
+          (typeof review_token !== "string" ||
+            !/^[0-9a-f]{32}$/.test(review_token))) ||
         (body !== null &&
           (typeof body !== "string" ||
             createHash("sha256").update(body).digest("hex") !== body_digest))
@@ -167,9 +185,9 @@ function verify(db) {
     db
       .prepare(
         `SELECT 1 FROM reminders r
-         WHERE r.state='pending' AND r.source_id IS NOT NULL AND NOT EXISTS (
+         WHERE r.source_id IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM sources s JOIN originals o USING(id)
-           WHERE s.id=r.source_id AND s.superseded_at IS NULL
+           WHERE s.id=r.source_id AND (r.state!='pending' OR s.superseded_at IS NULL)
              AND s.kind='document' AND s.source_key GLOB 'loom-sync:calendar:*'
              AND json_type(o.blob,'$.at')='text'
          ) LIMIT 1`,
@@ -177,6 +195,23 @@ function verify(db) {
       .get()
   )
     throw new BackupError("Invalid calendar reminder link.");
+  if (
+    version >= 10 &&
+    db
+      .prepare(
+        `SELECT 1 FROM reminders r
+         WHERE r.review_token IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM sources s WHERE s.id=r.source_id AND (
+             (r.state='cancelled' AND s.superseded_at IS NOT NULL) OR
+             (r.state='pending' AND EXISTS (
+               SELECT 1 FROM sync_deferred d WHERE d.source_key=s.source_key AND d.provider='calendar'
+             ))
+           )
+         ) LIMIT 1`,
+      )
+      .get()
+  )
+    throw new BackupError("Invalid reminder review.");
 
   for (const { id, blob } of db
     .prepare(

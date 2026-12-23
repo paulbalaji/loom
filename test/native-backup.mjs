@@ -262,6 +262,12 @@ test("create rejects damaged pending bodies and dismissed reminder digests", asy
   }
 });
 
+const downgradeToV9 = `
+  DROP TRIGGER mark_event_review;
+  DROP INDEX reminder_changes;
+  ALTER TABLE reminders DROP COLUMN review_token;
+  PRAGMA user_version=9;`;
+
 test("version 8 reminders upgrade without inventing calendar links", async (t) => {
   const { service, restored, run } = fixture(t);
   const api = await service.start();
@@ -269,6 +275,7 @@ test("version 8 reminders upgrade without inventing calendar links", async (t) =
   await service.crash();
   const db = new DatabaseSync(service.file);
   try {
+    db.exec(downgradeToV9);
     db.exec("DROP TRIGGER cancel_event_reminders");
     assert.match(run("create", 1), /Incomplete native schema/);
     db.exec(`DROP INDEX reminders_by_source;
@@ -288,8 +295,9 @@ test("version 8 reminders upgrade without inventing calendar links", async (t) =
   });
 });
 
+const calendar = { provider: "calendar", account: "synthetic@example.test" };
+
 async function scheduleFerry(api) {
-  const calendar = { provider: "calendar", account: "synthetic@example.test" };
   const event = {
     key: "ferry",
     raw: "Board the ferry",
@@ -313,6 +321,108 @@ async function scheduleFerry(api) {
     },
   };
 }
+
+async function changeEvents(api) {
+  const { removal } = await scheduleFerry(api);
+  const bus = { key: "bus", raw: "Board the bus", at: future.due };
+  const { checkpoint } = await api("/sync/page", { ...removal, items: [bus] });
+  const [{ source_id }] = (await api("/search", { q: "bus" })).hits;
+  await api("/reminders/event", { id: "ride", source_id, minutes: 15 });
+  await api("/sync/page", {
+    ...calendar,
+    expected: checkpoint,
+    items: [],
+    deferred: [{ key: bus.key, reason: "unreadable" }],
+  });
+}
+
+test("version 9 restore flags paused reminders but leaves old cancellations alone", async (t) => {
+  const { service, restored, run } = fixture(t);
+  await changeEvents(await service.start());
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec(downgradeToV9);
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  const { items } = await recovered("/reminders/changes", {});
+  assert.equal(items.length, 1);
+  assert.equal(items[0].id, "ride");
+  assert.equal(items[0].reason, "deferred");
+  assert.match(items[0].token, /^[0-9a-f]{32}$/);
+  assert.equal(
+    (await recovered("/reminders/status", { id: "depart" })).state,
+    "cancelled",
+  );
+});
+
+for (const reviewed of [false, true])
+  test(`encrypted restore preserves ${reviewed ? "cleared" : "outstanding"} reminder notices`, async (t) => {
+    const { service, restored, file, run } = fixture(t);
+    const api = await service.start();
+    await changeEvents(api);
+    const changes = await api("/reminders/changes", {});
+    assert.deepEqual(changes.items.map((item) => item.reason).sort(), [
+      "deferred",
+      "removed",
+    ]);
+    if (reviewed)
+      for (const { id, token } of changes.items)
+        await api("/reminders/review", { id, token });
+    run("create");
+    await service.crash();
+    run("restore");
+    const recovered = await service.start({
+      LOOM_DB: join(restored, "archive.sqlite"),
+    });
+    const empty = { items: [], next: null };
+    assert.deepEqual(
+      await recovered("/reminders/changes", {}),
+      reviewed ? empty : changes,
+    );
+    const ciphertext = readFileSync(file);
+    for (const { id, token } of changes.items) {
+      assert.ok(!ciphertext.includes(token));
+      if (!reviewed)
+        assert.deepEqual(await recovered("/reminders/review", { id, token }), {
+          id,
+          reviewed: true,
+        });
+      await recovered("/reminders/review", { id, token }, 409);
+    }
+    assert.deepEqual(await recovered("/reminders/changes", {}), empty);
+  });
+
+test("create rejects malformed or unrelated review tokens and missing review triggers", async (t) => {
+  const { service, run } = fixture(t);
+  const api = await service.start();
+  const { status } = await scheduleFerry(api);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    const setToken = db.prepare(
+      "UPDATE reminders SET review_token=? WHERE id=?",
+    );
+    setToken.run("a".repeat(32), status.id);
+    assert.match(run("create", 1), /Invalid reminder review/);
+    db.exec("UPDATE reminders SET state='cancelled', body=NULL");
+    assert.match(run("create", 1), /Invalid reminder review/);
+    // SQLite's length and GLOB constraints can also accept a BLOB.
+    setToken.run(Buffer.from("a".repeat(32)), status.id);
+    assert.match(run("create", 1), /Damaged reminder/);
+    setToken.run(null, status.id);
+    db.exec("DROP TRIGGER mark_event_review");
+    assert.match(run("create", 1), /Incomplete native schema/);
+  } finally {
+    db.close();
+  }
+});
 
 test("restored event reminders cancel when the linked revision is removed", async (t) => {
   const { service, restored, run } = fixture(t);
@@ -388,7 +498,9 @@ for (const version of [5, 6, 7])
     await service.crash();
     const db = new DatabaseSync(service.file);
     try {
-      db.exec("DROP TRIGGER cancel_event_reminders; DROP TABLE reminders");
+      db.exec(
+        "DROP TRIGGER mark_event_review; DROP TRIGGER cancel_event_reminders; DROP TABLE reminders",
+      );
       if (version === 7)
         assert.match(run("create", 1), /Incomplete native schema/);
       if (version < 7) {
@@ -426,7 +538,7 @@ for (const version of [1, 2, 3, 4])
     const db = new DatabaseSync(service.file);
     try {
       db.exec(
-        "DROP TRIGGER cancel_event_reminders; DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
+        "DROP TRIGGER mark_event_review; DROP TRIGGER cancel_event_reminders; DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
       );
       if (version < 4)
         db.exec(

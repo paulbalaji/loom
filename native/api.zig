@@ -217,8 +217,7 @@ fn original(db: *Archive, alloc: Allocator, id: Text) !Text {
     if (id.len != 64) return error.NotFound;
     try db.exec("BEGIN");
     errdefer db.exec("ROLLBACK") catch {};
-    const blob = try db.query(alloc, "SELECT blob FROM originals WHERE id=?", &.{id}) orelse return error.NotFound;
-    if (!eq(&records.digest(blob), id)) return error.DamagedOriginal;
+    const blob = try records.verifiedOriginal(db, alloc, id);
     const result = try db.query(alloc,
         \\SELECT json_object('id',id,'kind',kind,'source_key',source_key,'recorded_at',recorded_at,
         \\ 'superseded_at',superseded_at,'original',json(?)) FROM sources WHERE id=?
@@ -255,6 +254,10 @@ pub const Api = struct {
         if (eq(path, "/reminders")) return reminders.create(self.db, alloc, body);
         if (eq(path, "/reminders/event")) return reminders.event(self.db, alloc, body);
         if (eq(path, "/reminders/status")) return reminders.status(self.db, alloc, body);
+        if (eq(path, "/reminders/changes")) return reminders.changes(self.db, alloc, body);
+        if (eq(path, "/reminders/change")) return reminders.change(self.db, alloc, body);
+        if (eq(path, "/reminders/review")) return reminders.review(self.db, alloc, body);
+        if (eq(path, "/reminders/replace")) return reminders.replace(self.db, alloc, body);
         if (eq(path, "/reminders/list")) return reminders.list(self.db, alloc, body, .all);
         if (eq(path, "/inbox")) return reminders.list(self.db, alloc, body, .due);
         if (eq(path, "/ack")) return reminders.finish(self.db, alloc, body, .acknowledged);

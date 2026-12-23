@@ -260,7 +260,7 @@ test("a v5 upgrade preserves existing turns without inventing a subject", async 
   const db = new DatabaseSync(service.file);
   try {
     db.exec(
-      "DROP TRIGGER cancel_event_reminders; DROP TABLE reminders; ALTER TABLE turns DROP COLUMN subject_confirmed; ALTER TABLE turns DROP COLUMN subject",
+      "DROP TRIGGER mark_event_review; DROP TRIGGER cancel_event_reminders; DROP TABLE reminders; ALTER TABLE turns DROP COLUMN subject_confirmed; ALTER TABLE turns DROP COLUMN subject",
     );
     service.refuse();
     db.exec("PRAGMA user_version=5");

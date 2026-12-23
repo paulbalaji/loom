@@ -76,6 +76,18 @@ pub fn digest(bytes: Text) [64]u8 {
     return std.fmt.bytesToHex(hash, .lower);
 }
 
+pub fn lowerHex(value: Text, length: usize) bool {
+    if (value.len != length) return false;
+    for (value) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return false;
+    return true;
+}
+
+pub fn verifiedOriginal(db: *@import("archive.zig").Archive, alloc: Allocator, id: Text) !Text {
+    const blob = try db.query(alloc, "SELECT blob FROM originals WHERE id=?", &.{id}) orelse return error.NotFound;
+    if (!std.mem.eql(u8, &digest(blob), id)) return error.DamagedOriginal;
+    return blob;
+}
+
 pub fn identifier(value: Text) !void {
     if (value.len == 0 or value.len > 64) return error.InvalidInput;
     for (value, 0..) |c, i| {

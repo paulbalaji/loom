@@ -11,6 +11,14 @@ import { archive, owner } from "./service-fixture.mjs";
 
 const base = ["scripts/loom.mjs", "--native"];
 const due = "2024-01-01T12:00:00.000Z";
+const calendar = { provider: "calendar", account: "fixture@example.test" };
+const recital = {
+  key: "recital",
+  title: "Recital",
+  raw: "Private event notes",
+  at: "2024-01-01T12:30:00Z",
+  until: "2024-01-01T13:30:00Z",
+};
 
 async function setup(t) {
   const service = archive(t);
@@ -40,6 +48,18 @@ test("native reminder CLI rejects missing or extra arguments before sending", as
     ["remind-event", "trip", "source", "30", "extra"],
     ["reminder", "trip", "extra"],
     ["reminders", "a", "b"],
+    ["reminder-changes", "a", "b"],
+    ["reminder-change"],
+    ["reminder-change", "a", "b"],
+    ["review-reminder", "trip"],
+    ["review-reminder", "trip", "a".repeat(32), "extra"],
+    ["review-reminder", "trip", "a".repeat(31)],
+    ["review-reminder", "trip", "A".repeat(32)],
+    ["review-reminder", "trip", "z".repeat(32)],
+    ["replace-reminder", "trip", "a".repeat(32), "next"],
+    ["replace-reminder", "trip", "a".repeat(32), "next", "0", "extra"],
+    ["replace-reminder", "trip", "A".repeat(32), "next", "0"],
+    ["replace-reminder", "trip", "a".repeat(32), "", "0"],
     ["inbox", "a", "b"],
     ["ack"],
     ["cancel-reminder", "a", "b"],
@@ -51,6 +71,7 @@ test("native reminder CLI rejects missing or extra arguments before sending", as
 test("event reminders accept only decimal minute offsets from zero through one week", async () => {
   const source_id = "c".repeat(64);
   const command = ["remind-event", "trip", source_id];
+  const replace = ["replace-reminder", "trip", "a".repeat(32), "next"];
   for (const text of [
     "",
     " 1",
@@ -63,10 +84,11 @@ test("event reminders accept only decimal minute offsets from zero through one w
     "0x10",
     "10081",
   ]) {
-    await assert.rejects(
-      reminderCommand(assert.fail, [...command, text]),
-      /MINUTES/,
-    );
+    for (const args of [command, replace])
+      await assert.rejects(
+        reminderCommand(assert.fail, [...args, text]),
+        /MINUTES/,
+      );
   }
   for (const minutes of [0, 10080]) {
     const request = await reminderCommand(
@@ -82,19 +104,7 @@ test("event reminders accept only decimal minute offsets from zero through one w
 
 test("native event reminders link to the calendar source and keep status text-free", async (t) => {
   const { cli, api } = await setup(t);
-  await api("/sync/page", {
-    provider: "calendar",
-    account: "fixture@example.test",
-    items: [
-      {
-        key: "recital",
-        title: "Recital",
-        raw: "Private event notes",
-        at: "2024-01-01T12:30:00Z",
-        until: "2024-01-01T13:30:00Z",
-      },
-    ],
-  });
+  await api("/sync/page", { ...calendar, items: [recital] });
   const [{ source_id }] = (await api("/search", { q: "Private" })).hits;
   const id = "music";
   assert.deepEqual(cli("remind-event", id, source_id, "30"), { id, due });
@@ -104,6 +114,150 @@ test("native event reminders link to the calendar source and keep status text-fr
     assert.deepEqual(cli(command).items, [
       { ...linked, body: "Calendar: Recital" },
     ]);
+});
+
+test("native CLI pages calendar changes and rejects stale reminder reviews", async (t) => {
+  const { cli, api } = await setup(t);
+  const first = await api("/sync/page", { ...calendar, items: [recital] });
+  const current = async () => (await api("/search", {})).hits[0].source_id;
+  const source_id = await current();
+  const ids = Array.from({ length: 11 }, (_, i) => "music" + (10 + i));
+  for (const id of ids.toReversed())
+    await api("/reminders/event", { id, source_id, minutes: 30 });
+  assert.deepEqual(cli("reminder-changes"), { items: [], next: null });
+  const changed = await api("/sync/page", {
+    ...calendar,
+    expected: first.checkpoint,
+    items: [
+      {
+        key: recital.key,
+        title: "Encore",
+        raw: "Updated private notes",
+        at: "2024-01-01T14:00:00Z",
+      },
+    ],
+  });
+  const page = cli("reminder-changes");
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    ids.slice(0, 10),
+  );
+  assert.equal(page.next, ids[9]);
+  const id = ids[10];
+  const last = { id, due, source_id, state: "cancelled" };
+  const second = cli("reminder-changes", page.next);
+  const { token } = second.items[0];
+  assert.match(token, /^[a-f0-9]{32}$/);
+  assert.deepEqual(second, {
+    items: [
+      { ...last, reason: "changed", current_source_id: await current(), token },
+    ],
+    next: null,
+  });
+  const previous = {
+    title: recital.title,
+    at: "2024-01-01T12:30:00.000Z",
+    until: "2024-01-01T13:30:00.000Z",
+  };
+  // Neither revision's private notes belong in the comparison.
+  assert.deepEqual(cli("reminder-change", id), {
+    ...second.items[0],
+    previous,
+    current: { title: "Encore", at: "2024-01-01T14:00:00.000Z", until: null },
+  });
+
+  await api("/sync/page", {
+    ...calendar,
+    expected: changed.checkpoint,
+    items: [],
+    removed: [recital.key],
+  });
+  assert.throws(() => cli("review-reminder", id, token), /Conflict/);
+  const [removed] = cli("reminder-changes", page.next).items;
+  assert.notEqual(removed.token, token);
+  assert.deepEqual(removed, {
+    ...last,
+    reason: "removed",
+    current_source_id: null,
+    token: removed.token,
+  });
+  assert.deepEqual(cli("reminder-change", id), {
+    ...removed,
+    previous,
+    current: null,
+  });
+  assert.deepEqual(cli("review-reminder", id, removed.token), {
+    id,
+    reviewed: true,
+  });
+  assert.throws(() => cli("reminder-change", id), /Not Found/);
+  assert.deepEqual(cli("reminder-changes", page.next), {
+    items: [],
+    next: null,
+  });
+});
+
+test("CLI replaces only the reviewed revision and leaves both reminders intact on conflict", async (t) => {
+  const { cli, api } = await setup(t);
+  const sync = (title, expected) =>
+    api("/sync/page", {
+      ...calendar,
+      expected,
+      items: [{ ...recital, title }],
+    });
+  const first = await sync("Recital");
+  const [{ source_id }] = (await api("/search", {})).hits;
+  const id = "music";
+  await api("/reminders/event", { id, source_id, minutes: 0 });
+  const occupied = { id: "taken", due, body: "Get tickets" };
+  await api("/reminders", occupied);
+  const second = await sync("Encore", first.checkpoint);
+  const stale = cli("reminder-change", id);
+  await sync("Finale", second.checkpoint);
+  const notice = cli("reminder-change", id);
+  const replace = (token, next) =>
+    cli("replace-reminder", id, token, next, "30");
+  assert.throws(() => replace(stale.token, "next"), /Conflict/);
+  assert.throws(() => replace(notice.token, occupied.id), /Conflict/);
+  assert.deepEqual(cli("reminder-change", id), notice);
+  assert.deepEqual(cli("reminders").items, [{ ...occupied, ready: true }]);
+
+  assert.deepEqual(replace(notice.token, "next"), { id: "next", due });
+  assert.deepEqual(cli("reminder-changes").items, []);
+  assert.deepEqual(cli("reminders").items, [
+    {
+      id: "next",
+      due,
+      source_id: notice.current_source_id,
+      body: "Calendar: Finale",
+      ready: true,
+    },
+    { ...occupied, ready: true },
+  ]);
+});
+
+test("deferred reminder details never substitute private notes for a missing title", async (t) => {
+  const { cli, api } = await setup(t);
+  const { checkpoint } = await api("/sync/page", {
+    ...calendar,
+    items: [{ key: recital.key, at: due, raw: recital.raw }],
+  });
+  const [{ source_id }] = (await api("/search", {})).hits;
+  const id = "tickets";
+  await api("/reminders/event", { id, source_id, minutes: 0 });
+  await api("/sync/page", {
+    ...calendar,
+    expected: checkpoint,
+    items: [],
+    deferred: [{ key: recital.key, reason: "unreadable" }],
+  });
+  const [notice] = cli("reminder-changes").items;
+  assert.equal(notice.reason, "deferred");
+  assert.deepEqual(cli("reminder-change", id), {
+    ...notice,
+    previous: { title: null, at: due, until: null },
+    current: null,
+  });
 });
 
 test("private stdin preserves multiline text and status omits it even before dismissal", async (t) => {
