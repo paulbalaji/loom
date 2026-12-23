@@ -1,10 +1,10 @@
 # Local Zig service
 
-Use synthetic data. The native service keeps a separate, readable SQLite archive on this computer. It has no cloud account, model calls, connector sync or outbound messaging. The [Worker backup](backup.md) excludes this archive. [Native backup and restore](https://github.com/paulbalaji/loom/issues/32) is still open.
+Use synthetic data. The native service keeps a separate, readable SQLite archive on this computer. No cloud account or model is required. Search and indexing can optionally use a local embedding model. The native connector accepts synthetic pages from files and has no live account access.
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite with FTS5. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schema 1 to 2 in one transaction. Older binaries cannot open schema 2. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -33,6 +33,61 @@ Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{
 
 To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set invalidates the preview. Erasure removes originals, versions, passages and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
 
+## Backup and restore
+
+Use a local filesystem that supports hard links and atomic directory renames. Keep the key outside the repository and separate from the backup. Use a new backup filename each time. Generate the 32-byte key once, then store a recoverable copy separately.
+
+```sh
+export LOOM_BACKUP_KEY_FILE="$HOME/.loom-native.key"
+node scripts/backup.mjs key "$LOOM_BACKUP_KEY_FILE"
+npm run backup:native -- create "$HOME/loom-sample.loom"
+```
+
+The [Worker backup](backup.md) and native backup share a key format. The native command reads one committed SQLite snapshot, including committed writes still in the WAL. It checks the schema, database integrity, foreign keys, original digests and passage index. It encrypts the snapshot with AES-256-GCM and excludes the token files. Anyone with both the key and backup can read the contents. The archive must fit in memory with room for temporary copies.
+
+Stop the service before switching directories. Restore into a **new** path. The launcher generates fresh credentials when you open the recovered archive.
+
+```sh
+export LOOM_NATIVE_DIR="$HOME/loom-recovered"
+npm run backup:native -- restore "$HOME/loom-sample.loom"
+npm run dev:native
+```
+
+Set the same `LOOM_NATIVE_DIR` in a second terminal and verify a known search, original and historical version before retiring an older copy. Restore authenticates the ciphertext before writing plaintext, checks the staged database and publishes it in a single rename. A forced shutdown can leave a private `.loom-restore-*` directory beside the destination containing readable data. Inspect and remove abandoned staging directories after confirming no restore is running.
+
+A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings. It preserves SQLite pages, including possible residue from deleted records. Backups made before erasure can reintroduce earlier records and lack later exclusions. Retire old copies according to your retention needs. Restoring an old copy requires reviewing deletions before resuming imports.
+
+## Local embeddings
+
+With a trusted local Ollama instance and an already installed model, run these commands with its model name. Use a distinct name for each model revision.
+
+```sh
+npm run loom:native -- index all-minilm
+npm run loom:native -- hybrid all-minilm 'Where is the telescope?'
+```
+
+Only these CLI actions ask the local model at `127.0.0.1:11434` for vectors. Indexing sends up to 16 titles and excerpts, including historical versions. Hybrid search sends the query. Check how your model server handles input before opting in. The native service itself performs no network calls to models.
+
+Repeat `index` while `more` is true. A retry skips passages already committed for that model. You can keep querying an old model while building a replacement. A query explicitly selects one model and can see partial coverage during indexing. With no matching vectors the keyword results remain available. If the model call fails, the CLI uses keyword search and reports `unavailable`. The normal `search` command, browser and MCP use keywords by default.
+
+## Synthetic connector pages
+
+Use `npm run loom:native -- sync-page page.json` with a normalized file such as this first page.
+
+```json
+{
+  "provider": "gmail",
+  "account": "sample@example.test",
+  "expected": null,
+  "items": [{ "key": "msg_1", "raw": "Meet at Cedar Pier." }],
+  "deferred": [{ "key": "msg_2", "reason": "oversize" }]
+}
+```
+
+A binding file contains only `provider` (gmail or calendar) and `account`. Use it with `sync-state` for the current checkpoint or `sync-deferred` for outstanding items. Supply that checkpoint as `expected` on the next page. A replay of the last page is safe. A stale write returns 409. Each page accepts at most 10 distinct keys of 1 to 256 ASCII letters, digits, underscores or hyphens. Each item can carry a title, entities and UTC times. Connector originals are normalized documents with a revision and a reserved source key derived from the provider, account and item ID. These files do not preserve full Gmail MIME or Calendar wire responses.
+
+The retry queue holds up to 1,000 items per binding. Overflow rolls back the entire page. It stores remote IDs and failure reasons (`oversize` or `unreadable`). A failed update leaves the last good version visible. Use `sync-retry retry.json` with the same binding, current checkpoint and a single corrected item in `items`. This leaves the checkpoint unchanged. To erase a synced or queued item, use `forget document` with its exact `source_key` and review the preview before confirming. The confirmed exclusion blocks future pages for that item.
+
 ## Access
 
 The optional page accepts only `search.token`. Open that file privately and paste its contents into the local page. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
@@ -47,14 +102,18 @@ Use a bearer token and JSON for POST bodies. Only search accepts the restricted 
 | --- | --- |
 | POST `/sources` | Accepts `kind` (note, document or silvergrain), `key`, `raw` and optional `title`, `entities`, `at`, `until`. Returns a version ID, insertion flag and passage count. |
 | GET `/sources/{id}` | Checks the stored envelope digest and returns the original and its recorded validity interval. |
-| POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). An empty query browses by time. |
+| POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
+| POST `/embeddings/pending` | Accepts a model name in `model`. Returns up to 16 passages missing an embedding for that model. |
+| POST `/embeddings` | Indexes a `source_id`, `ordinal`, `model` and `vector`. Use `embedding FILE` to supply the same JSON via the CLI. |
+| POST `/sync/state`, `/sync/deferred` | Read the checkpoint or queue for a binding. |
+| POST `/sync/page`, `/sync/retry` | Commit a normalized page or retry one queued item. |
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |
 
 Use UTC timestamps with whole seconds or milliseconds and a trailing Z. The event interval starts at `at` (default recording time). A supplied end requires an explicit start. Time filters include overlaps with the requested half-open window. `asOf` selects versions by recording time independently of event time.
 
-The service retains raw text in a normalized source envelope and indexes overlapping passages in separate tables. A write transaction updates the original, version history, passages and FTS5 index together. Requests are limited to 1 MiB and raw text to 500,000 UTF-8 bytes. The service uses keyword ranking and structured filters. The [hybrid search experiment](search-backends.md) remains separate.
+The service retains raw text in a normalized source envelope and indexes overlapping passages in separate tables. A write transaction updates the original, version history, passages and FTS5 index together. Requests are limited to 1 MiB and raw text to 500,000 UTF-8 bytes. When a query includes an embedding, the service filters both rankings before taking up to 50 candidates from each. The Zig kernels score cosine similarity and fuse the rankings. Vector candidates need a score of at least 0.5. Vectors must have 1 to 8,192 finite components, a usable nonzero norm and consistent width per model. See the [retrieval evaluation](retrieval.md) for the shared Worker and native tests.
 
 ## Verification
 

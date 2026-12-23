@@ -14,7 +14,7 @@ import {
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const dir = resolve(
+export const dir = resolve(
   process.env.LOOM_NATIVE_DIR ||
     fileURLToPath(new URL("../private/native", import.meta.url)),
 );

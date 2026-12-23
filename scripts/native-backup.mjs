@@ -1,0 +1,247 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { dir } from "./service-config.mjs";
+
+const header = Buffer.from("LOOM-NATIVE\x01");
+const archive = join(dir, "archive.sqlite");
+const exclusive = { flag: "wx", mode: 0o600, flush: true };
+class BackupError extends Error {}
+
+function check(info, directory = false) {
+  if (
+    info.uid !== process.getuid() ||
+    info.mode & 0o077 ||
+    (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)
+  )
+    throw new BackupError("Expected private owner-only files and directory.");
+}
+
+function readKey() {
+  const path = process.env.LOOM_BACKUP_KEY_FILE;
+  if (!path) throw new BackupError("Set LOOM_BACKUP_KEY_FILE.");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const info = fstatSync(fd);
+    check(info);
+    if (info.size !== 32) throw new BackupError("Expected a 32-byte key.");
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function verify(db) {
+  const version = db.prepare("PRAGMA user_version").get().user_version;
+  if (
+    db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
+    ![1, 2].includes(version)
+  )
+    throw new BackupError("Unsupported native database.");
+  const tables = new Map([
+    ["sources", "id,kind,source_key,recorded_at,superseded_at"],
+    ["passages", "id,source_id,ordinal,title,body,entities,starts,ends"],
+    ["originals", "id,blob"],
+    ["identities", "alias,entity"],
+    ["fulltext", "title,body,entities"],
+  ]);
+  if (version === 2) {
+    tables.set("sync_state", "provider,account,checkpoint");
+    tables.set("sync_exclusions", "source_key");
+    tables.set(
+      "sync_deferred",
+      "source_key,provider,account,remote_id,reason,attempts",
+    );
+    tables.set("embeddings", "passage_id,model,embedding");
+  }
+  const columns = db.prepare(
+    "SELECT name FROM pragma_table_info(?) ORDER BY cid",
+  );
+  for (const { name, type } of db
+    .prepare(
+      "SELECT name,type FROM pragma_table_list WHERE schema='main' AND type!='shadow' AND name NOT GLOB 'sqlite_*'",
+    )
+    .all()) {
+    if (
+      type !== (name === "fulltext" ? "virtual" : "table") ||
+      tables.get(name) !==
+        columns
+          .all(name)
+          .map((c) => c.name)
+          .join(",")
+    )
+      throw new BackupError("Unexpected native schema.");
+    tables.delete(name);
+  }
+  if (
+    tables.size ||
+    db
+      .prepare(
+        "SELECT count(*) n FROM sqlite_schema WHERE type='trigger' AND name IN ('index_passage','forget_passage')",
+      )
+      .get().n !== 2
+  )
+    throw new BackupError("Incomplete native schema.");
+  if (
+    db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok" ||
+    db.prepare("PRAGMA foreign_key_check").get()
+  )
+    throw new BackupError("Native integrity check failed.");
+
+  for (const { id, blob } of db
+    .prepare(
+      "SELECT s.id,o.blob FROM sources s LEFT JOIN originals o ON o.id=s.id",
+    )
+    .iterate()) {
+    if (!blob || createHash("sha256").update(blob).digest("hex") !== id)
+      throw new BackupError("Missing or damaged original.");
+  }
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM passages p WHERE p.source_id=s.id AND p.ordinal=0) LIMIT 1",
+      )
+      .get() ||
+    db
+      .prepare(
+        "SELECT 1 FROM passages p LEFT JOIN fulltext f ON f.rowid=p.id WHERE p.title IS NOT f.title OR p.body IS NOT f.body OR p.entities IS NOT f.entities LIMIT 1",
+      )
+      .get() ||
+    db
+      .prepare(
+        "SELECT (SELECT count(*) FROM fulltext)!=(SELECT count(*) FROM passages) AS mismatch",
+      )
+      .get().mismatch
+  )
+    throw new BackupError("Missing or damaged passage index.");
+}
+
+function inspect(file, snapshot) {
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 2000 });
+  try {
+    // Keep validation and serialization on the same committed WAL snapshot.
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN");
+    verify(db);
+    if (snapshot) return db.serialize();
+  } finally {
+    db.close();
+  }
+}
+
+function create(file, key) {
+  check(lstatSync(dir), true);
+  check(lstatSync(archive));
+  for (const suffix of ["-shm", "-wal", "-journal"]) {
+    const info = lstatSync(archive + suffix, { throwIfNoEntry: false });
+    if (info) check(info);
+  }
+  const data = inspect(archive, true);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce);
+  cipher.setAAD(header);
+  const encrypted = Buffer.concat([
+    header,
+    nonce,
+    cipher.update(data),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+  const stage = mkdtempSync(join(dirname(file), ".loom-backup-"));
+  try {
+    const temp = join(stage, "snapshot");
+    writeFileSync(temp, encrypted, exclusive);
+    linkSync(temp, file);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+function restore(file, key) {
+  if (lstatSync(dir, { throwIfNoEntry: false }))
+    throw new BackupError("Restore requires a new native directory.");
+  if (!lstatSync(file).isFile())
+    throw new BackupError("Expected an archive file.");
+  const bytes = readFileSync(file);
+  const start = header.length + 12;
+  if (
+    bytes.length <= start + 16 ||
+    !bytes.subarray(0, header.length).equals(header)
+  )
+    throw new BackupError("Unsupported native backup.");
+  const cipher = createDecipheriv(
+    "aes-256-gcm",
+    key,
+    bytes.subarray(header.length, start),
+    { authTagLength: 16 },
+  );
+  cipher.setAAD(header);
+  cipher.setAuthTag(bytes.subarray(-16));
+  let data;
+  try {
+    data = Buffer.concat([
+      cipher.update(bytes.subarray(start, -16)),
+      cipher.final(),
+    ]);
+  } catch {
+    throw new BackupError("Archive damaged or incorrect key.");
+  }
+  // Do not write plaintext until authentication succeeds. Publish the complete
+  // directory in one rename, never an in-progress copy or a multiply linked DB.
+  mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+  const stage = mkdtempSync(join(dirname(dir), ".loom-restore-"));
+  try {
+    const temp = join(stage, "archive.sqlite");
+    writeFileSync(temp, data, exclusive);
+    inspect(temp, false);
+    // Read-only verification can create disposable SQLite sidecars.
+    for (const suffix of ["-shm", "-wal"])
+      rmSync(temp + suffix, { force: true });
+    if (lstatSync(dir, { throwIfNoEntry: false }))
+      throw new BackupError("Restore requires a new native directory.");
+    renameSync(stage, dir);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+try {
+  process.umask(0o077);
+  const [action, file, ...extra] = process.argv.slice(2);
+  if (!file || extra.length || !["create", "restore"].includes(action))
+    throw new BackupError(
+      "Usage: node scripts/native-backup.mjs create|restore FILE",
+    );
+  const key = readKey();
+  if (action === "create") create(resolve(file), key);
+  else restore(resolve(file), key);
+  console.log("Completed", action);
+} catch (error) {
+  console.error(
+    error instanceof BackupError
+      ? error.message
+      : "Native backup failed. Check the paths, file permissions and database.",
+  );
+  process.exitCode = 1;
+}

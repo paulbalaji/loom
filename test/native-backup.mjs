@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { archive, identity, note, owner, reader } from "./service-fixture.mjs";
+
+const cli = resolve("scripts/native-backup.mjs");
+function fixture(t) {
+  const service = archive(t);
+  const { cwd } = service;
+  const restored = join(cwd, "recovered");
+  const key = join(cwd, "backup.key");
+  const file = join(cwd, "memory.loom");
+  writeFileSync(key, randomBytes(32), { mode: 0o600 });
+  function run(action, status = 0, input = file, secret = key) {
+    const result = spawnSync(process.execPath, [cli, action, input], {
+      cwd,
+      env: {
+        LOOM_NATIVE_DIR: action === "create" ? cwd : restored,
+        LOOM_BACKUP_KEY_FILE: secret,
+      },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    const output = result.stdout + result.stderr;
+    for (const value of [cwd, note.raw, note.key, owner, reader])
+      assert.ok(!output.includes(value));
+    return result.stderr;
+  }
+  return { service, restored, key, file, run };
+}
+
+test("restore recovers committed WAL history, citations and aliases without credentials", async (t) => {
+  const { service, restored, file, run } = fixture(t);
+  const api = await service.start();
+  for (const [name, token] of [
+    ["owner", owner],
+    ["search", reader],
+  ])
+    writeFileSync(join(service.cwd, name + ".token"), token, { mode: 0o600 });
+  await api("/identity", identity);
+  const previous = await api("/sources", note);
+  const asOf = (await api("/sources/" + previous.id)).recorded_at;
+  const current = await api("/sources", {
+    ...note,
+    raw: "Depart from Willow Wharf.",
+  });
+  const query = { q: "Willow", entity: "Ada" };
+  const expected = await api("/search", query);
+  assert.equal(expected.hits[0].source_id, current.id);
+  await service.crash();
+  assert.ok(statSync(service.file + "-wal").size > 0);
+
+  // Leave another connection's DELETE uncommitted throughout the snapshot.
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("BEGIN IMMEDIATE; DELETE FROM sources");
+    run("create");
+  } finally {
+    db.close();
+  }
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const encrypted = readFileSync(file);
+  for (const value of [note.raw, note.key, owner, reader, "SQLite format 3"])
+    assert.ok(!encrypted.includes(value));
+  run("create", 1);
+  assert.deepEqual(readFileSync(file), encrypted);
+  run("restore");
+  assert.deepEqual(readdirSync(restored), ["archive.sqlite"]);
+  const path = join(restored, "archive.sqlite");
+  assert.equal(statSync(restored).mode & 0o777, 0o700);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  run("restore", 1);
+  const recovered = await service.start({ LOOM_DB: path });
+  assert.deepEqual(await recovered("/search", query), expected);
+  const { hits } = await recovered("/search", { q: "Cedar", asOf });
+  assert.equal(hits[0].source_id, previous.id);
+  assert.equal(
+    (await recovered("/sources/" + hits[0].source_id)).original.raw,
+    note.raw,
+  );
+  assert.equal((await recovered("/sources", note)).inserted, false);
+});
+
+test("version one snapshots reopen through the native schema upgrade", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const api = await service.start();
+  const { id } = await api("/sources", note);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec(
+      "DROP TABLE embeddings; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; PRAGMA user_version=1",
+    );
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
+  await recovered("/embeddings", {
+    source_id: id,
+    ordinal: 0,
+    model: "fixture",
+    vector: [1, 0],
+  });
+});
+
+test("wrong key, altered or truncated bytes and Worker archives cannot publish a restore", async (t) => {
+  const { service, restored, key, file, run } = fixture(t);
+  const api = await service.start();
+  await api("/sources", note);
+  run("create");
+  const wrong = join(service.cwd, "different.key");
+  writeFileSync(wrong, randomBytes(32), { mode: 0o600 });
+  run("restore", 1, file, wrong);
+  const damaged = readFileSync(file);
+  damaged[Math.floor(damaged.length / 2)] ^= 1;
+  for (const data of [
+    damaged,
+    damaged.subarray(0, -16),
+    Buffer.concat([Buffer.from("LOOM\x04"), damaged]),
+  ]) {
+    const bad = join(service.cwd, "bad");
+    writeFileSync(bad, data);
+    run("restore", 1, bad);
+    assert.equal(existsSync(restored), false);
+    assert.ok(
+      !readdirSync(service.cwd).some((name) =>
+        name.startsWith(".loom-restore-"),
+      ),
+    );
+  }
+  chmodSync(key, 0o644);
+  run("restore", 1);
+  assert.equal(existsSync(restored), false);
+  chmodSync(key, 0o600);
+  mkdirSync(restored, { mode: 0o700 });
+  run("restore", 1);
+  assert.deepEqual(readdirSync(restored), []);
+});
+
+test("an interrupted restore leaves only private staging files and can be retried", async (t) => {
+  const { service, restored, file, key, run } = fixture(t);
+  const api = await service.start();
+  await api("/sources", note);
+  run("create");
+  // Stop exactly before the atomic publication, without a production test hook.
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      "import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';" +
+        "fs.renameSync = () => process.kill(process.pid,'SIGKILL');" +
+        "syncBuiltinESMExports(); await import(process.argv[1]);",
+      cli,
+      "restore",
+      file,
+    ],
+    {
+      cwd: service.cwd,
+      env: { LOOM_NATIVE_DIR: restored, LOOM_BACKUP_KEY_FILE: key },
+      timeout: 10000,
+    },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.signal, "SIGKILL");
+  assert.equal(existsSync(restored), false);
+  const name = readdirSync(service.cwd).find((s) =>
+    s.startsWith(".loom-restore-"),
+  );
+  const stage = join(service.cwd, name);
+  assert.equal(statSync(stage).mode & 0o777, 0o700);
+  assert.equal(statSync(join(stage, "archive.sqlite")).mode & 0o777, 0o600);
+  run("restore");
+  assert.deepEqual(readdirSync(restored), ["archive.sqlite"]);
+});
+
+test("create refuses damaged originals, missing FTS rows, unknown schemas and public files", async (t) => {
+  const { service, file, run } = fixture(t);
+  const api = await service.start();
+  await api("/sources", note);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    const blob = db.prepare("SELECT blob FROM originals").get().blob;
+    db.exec("UPDATE originals SET blob='{}'");
+    assert.match(run("create", 1), /original/);
+    db.prepare("UPDATE originals SET blob=?").run(blob);
+    db.exec("DELETE FROM fulltext");
+    assert.match(run("create", 1), /passage/);
+    db.exec("PRAGMA user_version=999");
+    assert.match(run("create", 1), /Unsupported/);
+  } finally {
+    db.close();
+  }
+  chmodSync(service.file, 0o644);
+  assert.match(run("create", 1), /private/);
+  assert.equal(existsSync(file), false);
+});

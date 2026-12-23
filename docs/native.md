@@ -6,7 +6,7 @@ This first experiment measures filtered vector ranking. See the [full search com
 
 ## Reproduce
 
-Run `npm ci` first. Use Node 26 or newer, Zig 0.17.1 and SQLite development headers. On macOS the build uses Homebrew's `sqlite` headers. On Ubuntu install `libsqlite3-dev`. Set `ZIG` to the compiler executable if it is outside your PATH.
+Run `npm ci` first. Use Node 26.1 or newer, Zig 0.17.1 and SQLite development headers. On macOS the build uses Homebrew's `sqlite` headers. On Ubuntu install `libsqlite3-dev`. Set `ZIG` to the compiler executable if it is outside your PATH.
 
 ```sh
 npm run test:native

@@ -1,6 +1,8 @@
-# Local backup and recovery
+# Worker backup and recovery
 
-Use Node 26 or newer and the same repository revision on both machines. Run commands from the repository root. The local Worker, watchers and any other writers must be stopped throughout the export or restore. D1 and R2 cannot take a shared snapshot while writes continue.
+For the standalone Zig service use [native backup and restore](native-service.md#backup-and-restore). The archive formats and storage locations are separate.
+
+Use Node 26.1 or newer and the same repository revision on both machines. Run commands from the repository root. The local Worker, watchers and any other writers must be stopped throughout the export or restore. D1 and R2 cannot take a shared snapshot while writes continue.
 
 ## Create
 
