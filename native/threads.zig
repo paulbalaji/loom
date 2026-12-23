@@ -39,6 +39,7 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\ 'next',CASE WHEN (SELECT count(*) FROM page)>10 THEN min(id) END,
         \\ 'turns',json_group_array(json_object(
         \\ 'id',id,'created_at',created_at,'question',question,'subject',subject,'answer',answer,
+        \\ 'subject_confirmed',json(CASE WHEN subject_confirmed=1 THEN 'true' ELSE 'false' END),
         \\ 'status',status,'model',model,'citations',json(citations),
         \\ 'inputs',json((SELECT json_group_array(passage_id) FROM
         \\   (SELECT passage_id FROM turn_inputs WHERE turn_id=t.id ORDER BY position))))))
@@ -72,6 +73,7 @@ const Turn = struct {
     head: u64,
     question: Text,
     subject: ?Text = null,
+    subject_confirmed: bool = false,
     answer: Text,
     status: Text,
     model: ?Text,
@@ -84,10 +86,13 @@ fn validText(value: Text, max: usize) bool {
     return value.len <= max and std.mem.trim(u8, value, " \t\n\r").len > 0 and std.mem.findScalar(u8, value, 0) == null;
 }
 
-// Replay only a literal span of the last user question under the checked
-// head. Previous answers and older turns cannot supply a subject.
+// Only the checked head may supply a literal question span or an exact
+// owner-confirmed subject. Neither older turns nor answers qualify.
 fn searchQuestion(db: *Archive, alloc: Allocator, turn: Turn) !Text {
-    const subject = turn.subject orelse return turn.question;
+    const subject = turn.subject orelse {
+        if (turn.subject_confirmed) return error.InvalidInput;
+        return turn.question;
+    };
     if (turn.model == null or subject.len == 0 or subject.len > 128) return error.InvalidInput;
     const view = std.unicode.Utf8View.init(subject) catch return error.InvalidInput;
     var it = view.iterator();
@@ -100,8 +105,10 @@ fn searchQuestion(db: *Archive, alloc: Allocator, turn: Turn) !Text {
         },
         else => leading = false,
     };
-    const previous = try db.query(alloc, "SELECT question FROM turns WHERE thread=? ORDER BY id DESC LIMIT 1", &.{turn.thread}) orelse return error.InvalidInput;
-    if (std.mem.find(u8, previous, subject) == null) return error.InvalidInput;
+    _ = try db.query(alloc,
+        \\SELECT 1 FROM turns WHERE thread=?1 AND id=?2
+        \\ AND (instr(question,?3)>0 OR (?4='1' AND subject_confirmed=1 AND subject=?3))
+    , &.{ turn.thread, try alloc.print("{d}", .{turn.head}), subject, if (turn.subject_confirmed) "1" else "0" }) orelse return error.InvalidInput;
     // Keep the subject inside the keyword limit without adding search terms.
     const q = try alloc.print("{s}: {s}", .{ subject, turn.question });
     if (q.len > 4000) return error.InvalidInput;
@@ -151,9 +158,9 @@ pub fn append(db: *Archive, alloc: Allocator, body: Text) !Text {
     const current = try std.json.parseFromSliceLeaky(struct { hits: []const Hit }, alloc, result, .{ .ignore_unknown_fields = true });
     try checkEvidence(turn, current.hits);
     const id = try db.query(alloc,
-        \\INSERT INTO turns(thread,question,answer,status,model,citations,subject)
-        \\ VALUES(?,?,?,?,nullif(?,''),?,nullif(?,'')) RETURNING id
-    , &.{ turn.thread, turn.question, turn.answer, turn.status, turn.model orelse "", try records.json(alloc, turn.citations), turn.subject orelse "" }) orelse return error.Sqlite;
+        \\INSERT INTO turns(thread,question,answer,status,model,citations,subject,subject_confirmed)
+        \\ VALUES(?,?,?,?,nullif(?,''),?,nullif(?,''),?) RETURNING id
+    , &.{ turn.thread, turn.question, turn.answer, turn.status, turn.model orelse "", try records.json(alloc, turn.citations), turn.subject orelse "", if (turn.subject_confirmed) "1" else "0" }) orelse return error.Sqlite;
     try db.run(
         \\INSERT INTO turn_inputs(turn_id,passage_id,position) SELECT ?1,value,key FROM json_each(?2)
     , &.{ id, try records.json(alloc, turn.inputs) });

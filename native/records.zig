@@ -24,6 +24,12 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             try validateObject(scanner, alloc, false);
             continue;
         }
+        if (root and std.mem.eql(u8, name, "subject_confirmed")) {
+            const token = try scanner.peekNextTokenType();
+            if (token != .true and token != .false) return error.InvalidInput;
+            try scanner.skipValue();
+            continue;
+        }
         const items = root and (std.mem.eql(u8, name, "items") or std.mem.eql(u8, name, "deferred") or std.mem.eql(u8, name, "citations"));
         const removed = root and std.mem.eql(u8, name, "removed");
         const vector = std.mem.eql(u8, name, "vector");

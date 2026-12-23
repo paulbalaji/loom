@@ -22,6 +22,7 @@ const settings = z.strictObject({
     .union([
       z.literal(true),
       z.strictObject({ head: z.int().positive(), subject: z.string().min(1) }),
+      z.strictObject({ head: z.int().positive(), continue: z.literal(true) }),
     ])
     .optional(),
 });
@@ -83,7 +84,7 @@ async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
     throw new Error(
-      "Expected optional local chatModel, embedModel and followUp (true or a subject and head)",
+      "Expected optional local chatModel, embedModel and followUp (true or a head with subject or continue)",
     );
   const { chatModel, embedModel, followUp } = parsed.data;
   if (followUp && (!thread || !chatModel))
@@ -133,10 +134,22 @@ async function question(api, message, options, thread) {
   } else if (followUp) {
     if (followUp.head !== prior.head)
       throw new Error("The conversation changed. Ask again.");
-    if (!validSubject(prior.turns.at(-1)?.question, q, followUp.subject))
+    const last = prior.turns.at(-1);
+    if (followUp.continue && last?.subject_confirmed !== true)
+      throw new Error("No confirmed subject on the last turn. Name it again.");
+    subject = followUp.continue ? last.subject : followUp.subject;
+    if (
+      !validSubject(
+        followUp.continue ? last.subject : last?.question,
+        q,
+        subject,
+      )
+    )
       throw new Error("Choose an exact subject from the previous question.");
-    subject = followUp.subject;
   }
+  const binding = subject
+    ? { subject, subject_confirmed: followUp !== true }
+    : {};
   const query = { q: subject ? subject + ": " + q : q, limit: 5 };
   if (embedModel) {
     const embedding = await queryEmbedding(embedModel, query.q);
@@ -169,7 +182,7 @@ async function question(api, message, options, thread) {
       thread,
       head: prior.head,
       question: q,
-      ...(subject && { subject }),
+      ...binding,
       model: chatModel ?? null,
       status: response.status,
       answer: response.answer,
@@ -179,7 +192,7 @@ async function question(api, message, options, thread) {
     });
     if (!Number.isSafeInteger(id) || id < 1)
       throw new Error("Could not confirm the saved turn");
-    return { ...result, thread, id, ...(subject && { subject }) };
+    return { ...result, thread, id, ...binding };
   }
   if (response.status === "answered") {
     // Generation can take seconds. Recheck every input, even uncited context,

@@ -113,6 +113,10 @@ test("invalid thread commands never read, write or send a prompt", async (t) => 
   );
   for (const followUp of [
     { head: 2 },
+    { head: 2, continue: false },
+    { head: 2, continue: "true" },
+    { ...selection, continue: true },
+    { continue: true },
     { subject: "the helmet" },
     { ...selection, other: true },
     { ...selection, subject: "" },
@@ -245,6 +249,7 @@ test("an explicit follow-up uses one subject throughout while saving the origina
   replies.push({ subjects: [subject] }, draft, approved);
   const result = await command("chat", "gear", followUp, followOptions);
   assert.equal(result.subject, subject);
+  assert.equal(result.subject_confirmed, false);
   assert.equal(result.status, "answered");
   assert.deepEqual(events, [
     "/threads/history",

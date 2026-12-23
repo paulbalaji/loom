@@ -91,6 +91,7 @@ test("restore recovers committed WAL history, citations and aliases without cred
     head,
     question: "Which wharf is it?",
     subject: "Willow trip",
+    subject_confirmed: true,
     answer: "Willow Wharf",
     status: "answered",
     model: "fixture",
@@ -101,7 +102,9 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.equal(history.head, follow.id);
   assert.equal(history.turns[0].question, question);
   assert.equal(history.turns[0].subject, null);
+  assert.equal(history.turns[0].subject_confirmed, false);
   assert.equal(history.turns[1].subject, "Willow trip");
+  assert.equal(history.turns[1].subject_confirmed, true);
   await service.crash();
   assert.ok(statSync(service.file + "-wal").size > 0);
 
@@ -137,6 +140,19 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.deepEqual(await recovered("/search", query), expected);
   assert.deepEqual(await recovered("/relationships/search", {}), links);
   assert.deepEqual(await recovered("/threads/history", { thread }), history);
+  const continued = await recovered("/threads/append", {
+    thread,
+    head: history.head,
+    question: "Which wharf is it?",
+    subject: "Willow trip",
+    subject_confirmed: true,
+    answer: "Willow Wharf",
+    status: "answered",
+    model: "other",
+    citations: [{ source_id: current.id, ordinal: 0, quote: "Willow Wharf" }],
+    inputs: [expected.hits[0].id],
+  });
+  assert.ok(continued.id > history.head);
   const { hits } = await recovered("/search", { q: "Cedar", asOf });
   assert.equal(hits[0].source_id, previous.id);
   assert.equal(
@@ -153,38 +169,51 @@ test("restore recovers committed WAL history, citations and aliases without cred
   });
 });
 
-test("version 5 conversations survive restore without inferred subjects", async (t) => {
-  const { service, restored, run } = fixture(t);
-  const api = await service.start();
-  const thread = "trip";
-  const turn = {
-    thread,
-    head: 0,
-    question: "When?",
-    answer: "No evidence.",
-    status: "insufficient",
-    model: null,
-    citations: [],
-    inputs: [],
-  };
-  const { id } = await api("/threads/append", turn);
-  await service.crash();
-  const db = new DatabaseSync(service.file);
-  try {
-    db.exec("ALTER TABLE turns DROP COLUMN subject; PRAGMA user_version=5");
-  } finally {
-    db.close();
-  }
-  run("create");
-  run("restore");
-  const recovered = await service.start({
-    LOOM_DB: join(restored, "archive.sqlite"),
+for (const version of [5, 6])
+  test(`version ${version} conversations survive restore without invented confirmations`, async (t) => {
+    const { service, restored, run } = fixture(t);
+    const api = await service.start();
+    const thread = "trip";
+    const turn = {
+      thread,
+      head: 0,
+      question: "Where is the Willow ferry?",
+      answer: "No evidence.",
+      status: "insufficient",
+      model: null,
+      citations: [],
+      inputs: [],
+    };
+    const { id: head } = await api("/threads/append", turn);
+    const { id } = await api("/threads/append", {
+      ...turn,
+      head,
+      question: "When does it depart?",
+      subject: "Willow ferry",
+      model: "fixture",
+    });
+    await service.crash();
+    const db = new DatabaseSync(service.file);
+    try {
+      db.exec("ALTER TABLE turns DROP COLUMN subject_confirmed");
+      assert.match(run("create", 1), /Unexpected native schema/);
+      if (version === 5) db.exec("ALTER TABLE turns DROP COLUMN subject");
+      db.exec(`PRAGMA user_version=${version}`);
+    } finally {
+      db.close();
+    }
+    run("create");
+    run("restore");
+    const recovered = await service.start({
+      LOOM_DB: join(restored, "archive.sqlite"),
+    });
+    const saved = await recovered("/threads/history", { thread });
+    assert.equal(saved.head, id);
+    assert.equal(saved.turns[0].question, turn.question);
+    assert.equal(saved.turns[0].subject, null);
+    assert.equal(saved.turns[1].subject, version === 6 ? "Willow ferry" : null);
+    assert.equal(saved.turns[1].subject_confirmed, false);
   });
-  const saved = await recovered("/threads/history", { thread });
-  assert.equal(saved.head, id);
-  assert.equal(saved.turns[0].question, turn.question);
-  assert.equal(saved.turns[0].subject, null);
-});
 
 for (const version of [1, 2, 3, 4])
   test(`version ${version} snapshots reopen through the native schema upgrade`, async (t) => {

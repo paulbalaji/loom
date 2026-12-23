@@ -157,15 +157,98 @@ test("a choice survives restart but cannot cross threads, intervening turns or e
   const saved = (await history(api)).turns.at(-1);
   assert.equal(saved.question, q);
   assert.equal(saved.subject, "Ewa");
+  assert.equal(saved.subject_confirmed, true);
   await assert.rejects(chat(thread, choice), /conversation changed/);
+  await service.crash();
+  api = await service.start();
+  const follow = (head, question) =>
+    questionCommand(api, [
+      "chat",
+      thread,
+      question,
+      JSON.stringify({
+        chatModel: "second-model",
+        followUp: { head, continue: true },
+      }),
+    ]);
+  const second = await follow(result.id, "Which language was that?");
+  assert.equal(second.subject, "Ewa");
+  assert.equal(second.subject_confirmed, true);
+  assert.equal(second.citations[0].source_id, id);
+  await assert.rejects(
+    follow(result.id, "And her language?"),
+    /conversation changed/,
+  );
+  const third = await follow(second.id, "What does she speak?");
+  assert.equal(third.subject, "Ewa");
+  assert.equal((await history(api)).turns.at(-1).model, "second-model");
   const { confirm } = await api("/forget", key);
   await api("/forget", { ...key, confirm });
   assert.equal((await history(api)).total, 0);
   await assert.rejects(chat(thread, choice), /conversation changed/);
+  await assert.rejects(
+    follow(third.id, "What does she speak?"),
+    /conversation changed/,
+  );
   assert.deepEqual(
     requests.map((r) => r.question ?? r.latest),
-    [q, "Ewa: " + q, "Ewa: " + q],
+    [
+      q,
+      "Ewa: " + q,
+      "Ewa: " + q,
+      "Ewa: Which language was that?",
+      "Ewa: Which language was that?",
+      "Ewa: What does she speak?",
+      "Ewa: What does she speak?",
+    ],
   );
+});
+
+test("only an exact confirmed subject on the immediate head can be carried forward", async (t) => {
+  const api = await archive(t).start();
+  const head = await prior(api, "Where is the Cedar ferry?");
+  const turn = {
+    thread,
+    head,
+    question: "When does it leave?",
+    subject: "Cedar ferry",
+    model: "local",
+    status: "insufficient",
+    answer: "No evidence.",
+    inputs: [],
+    citations: [],
+  };
+  for (const subject_confirmed of ["true", 1, null, []])
+    await append(api, { ...turn, subject_confirmed }, 400);
+  await append(
+    api,
+    { ...turn, subject: undefined, subject_confirmed: true },
+    400,
+  );
+  const automatic = await append(api, turn);
+  assert.equal((await history(api)).turns.at(-1).subject_confirmed, false);
+  const confirmed = { ...turn, subject_confirmed: true };
+  await append(api, { ...confirmed, head: automatic.id }, 400);
+  const continueAt = (head) =>
+    questionCommand(api, [
+      "chat",
+      thread,
+      "Is it open?",
+      JSON.stringify({
+        chatModel: "local",
+        followUp: { head, continue: true },
+      }),
+    ]);
+  await assert.rejects(continueAt(automatic.id), /No confirmed subject/);
+  const next = await prior(api, "Where is the Cedar ferry?");
+  const owner = await append(api, { ...confirmed, head: next });
+  await append(api, { ...turn, head: owner.id }, 400);
+  for (const subject of ["ferry", "cedar ferry", "No evidence."])
+    await append(api, { ...confirmed, head: owner.id, subject }, 400);
+  const changed = await prior(api, "Where is the shuttle?");
+  await append(api, { ...confirmed, head: changed }, 400);
+  await assert.rejects(continueAt(changed), /No confirmed subject/);
+  assert.equal((await history(api)).head, changed);
 });
 
 test("a v5 upgrade preserves existing turns without inventing a subject", async (t) => {
@@ -176,7 +259,9 @@ test("a v5 upgrade preserves existing turns without inventing a subject", async 
   await service.crash();
   const db = new DatabaseSync(service.file);
   try {
-    db.exec("ALTER TABLE turns DROP COLUMN subject");
+    db.exec(
+      "ALTER TABLE turns DROP COLUMN subject_confirmed; ALTER TABLE turns DROP COLUMN subject",
+    );
     service.refuse();
     db.exec("PRAGMA user_version=5");
   } finally {
