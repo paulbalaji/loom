@@ -84,7 +84,7 @@ The default `extract` provider works offline. Owner messages become searchable a
 | `answered` | A model proposed an answer with exact quotes and accepted it in a separate support check. Check the quoted text yourself. The same model can make the same mistake twice. |
 | `insufficient` | Loom withheld the answer. The `reason` field explains why. Raw results remain available through `search`. |
 
-`no_hits` means search returned nothing. The model can decline to propose an answer (`declined`) or reject one during review (`rejected`). Treat `invalid_proposal`, `invalid_quote` and `invalid_verdict` as model output failures when measuring answer quality. Loom returns no proposed text or citations in these cases.
+`no_hits` means search returned nothing. The model can decline to propose an answer (`declined`) or reject one during review (`rejected`). Treat `invalid_proposal`, `invalid_quote` and `invalid_verdict` as model output failures when [measuring answer quality](docs/retrieval.md#held-out-answer-quality). Loom returns no proposed text or citations in these cases.
 
 With a model selected, Loom makes up to two generation requests. It checks each quote against the referenced passage before asking the same model to review the answer without conversation history. If an answer introduces a number in digits absent from the quotes, Loom returns `unsupported_number` before review. This literal check can withhold reformatted numbers. It cannot verify units, numbers written in words or whether a cited figure answers the question. No chat model runs when retrieval is empty. Transport errors still surface as errors.
 

@@ -72,6 +72,58 @@ Each p50 covers 11 sequential local queries, including query embedding when enab
 
 Separate deterministic tests use fixed vectors to check numerical ranking and a 17-passage model change across two batches. They check that keyword search remains available and a query cannot use embeddings from the previous model. Those vectors do not contribute to reported recall.
 
+## Held-out answer quality
+
+The [new questions](../test/answer-fixture.mjs) were frozen in `a37727b` before the first run. Keep the earlier 11 questions for development. This second set has eight answerable questions, six unsupported questions and nine current notes. It includes overlapping classes, a negated location and a corrected boat departure. The old version is indexed before replacement. A stale hit or citation fails the run.
+
+Nomic recovered two paraphrases missed by both keyword search and MiniLM. All three paths returned hits on five of six unsupported questions. Finding relevant text alone did little to tell us whether the answer was present.
+
+| Measurement per backend | Keywords | MiniLM | Nomic v1.5 |
+| --- | ---: | ---: | ---: |
+| Embedding model size (bytes) | 0 | 45,960,996 | 274,302,450 |
+| Sources recovered at 5 (of 8) | 6 | 6 | 8 |
+| Unsupported questions with hits (of 6) | 5 | 5 | 5 |
+| Zig search p50 (ms/query, 14 queries) | 0.62 | 4.78 | 7.34 |
+| Worker search p50 (ms/query, 14 queries) | 1.56 | 7.67 | 10.10 |
+
+### When the reviewer accepted a made-up number
+
+Three proposals said a torch needed **3 AAA cells**. The cited sentence only specified AAA cells. Qwen approved all three in its second call. Loom now withholds an answer containing a numeric token missing from the exact quotes, even when a quote cuts a longer number short. An answer with the right digits can still attribute them to the wrong thing.
+
+The controlled comparison replayed the same synthetic proposals and review decisions through the new check. The last column comes from fresh generations and includes sampling variation. Four paths repeat the same questions, so these totals cover 14 distinct questions.
+
+| Outcome | Original | Same replies with check | Fresh run with check |
+| --- | ---: | ---: | ---: |
+| Answerable, correct with citation (of 32) | 26 | 26 | 26 |
+| Answerable, withheld (of 32) | 6 | 6 | 6 |
+| Unsupported, answered (of 24) | 7 | 4 | 3 |
+| Unsupported, withheld (of 24) | 17 | 20 | 21 |
+| Invalid model outputs (of 56) | 0 | 0 | 0 |
+
+Remaining failures included giving a pier instead of a boat name and repeating where a coat was no longer located. [Issue #44](https://github.com/paulbalaji/loom/issues/44) tracks direct answers and negative evidence. Keep current defaults. Use new questions to evaluate future changes since these examples have informed the numeric check.
+
+| Initial run | Correct (of 8) | Answerable withheld (of 8) | Unsupported withheld (of 6) | Unsupported answered (of 6) | Generation p50 (ms/query with hits) | Queries timed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zig + MiniLM | 5 | 3 | 5 | 1 | 924.09 | 11 |
+| Worker + MiniLM | 5 | 3 | 4 | 2 | 814.20 | 11 |
+| Zig + Nomic | 8 | 0 | 3 | 3 | 1,059.24 | 13 |
+| Worker + Nomic | 8 | 0 | 5 | 1 | 1,038.55 | 13 |
+
+### Repeat the evaluation
+
+With dependencies and the pinned Zig installed, run `npm run bench:answers` for keyword retrieval without a model. For generation, install the three named models in local Ollama and use its loopback endpoint. To measure hybrid retrieval alone, omit `LOOM_EVAL_CHAT_MODEL`.
+
+```sh
+npm run build:service
+for model in all-minilm nomic-embed-text:v1.5; do
+  LOOM_EVAL_MODEL="$model" LOOM_EVAL_CHAT_MODEL=qwen2.5:7b node scripts/bench-answers.mjs
+done
+```
+
+The [run artifact](benchmarks/answers.json) records model digests, byte sizes, versions, question numbers and timings. Each run used fresh disposable stores on an Apple M5 Pro, local Ollama with cloud disabled and a warmup request per model. Search includes query embedding. The same Node process calls Loom's answer function on each backend's first five hits with empty history, without storing a conversation. Generation includes one or two calls to Qwen2.5 7B (4,683,087,332 bytes). Results use one unseeded pass per path, Zig first. Initial generation timing includes local capture of synthetic model replies for replay. Only aggregate scores and question IDs are published. The replay is a diagnostic of the original outputs. Fresh runs exercise the current policy.
+
+Both embedding models use Loom's standard unprefixed inputs. A [task-specific Nomic prefix](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) would require a separate evaluation. Each supported question has one expected source. A correct answer must match its expected value and cite that value verbatim from the right passage. This automated check can miss paraphrases and unrelated extra claims. Any answer to an unsupported question counts as a failure. No hits, a model decline, a negative review and the number check count as abstentions. Malformed proposals, quote mismatches and malformed verdicts count as invalid outputs separately. Transport errors stop the run.
+
 ## Vectorize comparison
 
 Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.
