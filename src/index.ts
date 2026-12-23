@@ -57,11 +57,34 @@ async function due(env: Env) {
     .run();
 }
 
-async function tick(env: Env) {
-  await due(env);
-  await retryWhatsApp(env);
-  const indexed = await indexBatch(env);
-  return { indexed };
+async function tick(env: Env, scheduled = false) {
+  const sequence = await env.DB.prepare(
+    "UPDATE tick_health SET started=started+1 WHERE slot=1 RETURNING started",
+  ).first<number>("started");
+  if (sequence === null) throw new Failure(500, "Tick state unavailable");
+  let failure: string | null = "reminders";
+  try {
+    await due(env);
+    failure = "whatsapp";
+    await retryWhatsApp(env);
+    failure = "indexing";
+    const indexed = await indexBatch(env);
+    failure = null;
+    return { indexed };
+  } finally {
+    // A late cron success proves the scheduler worked, but must not
+    // replace the result of a newer completed tick.
+    await env.DB.prepare(
+      `UPDATE tick_health SET
+         cron_at=CASE WHEN ?3 THEN unixepoch() ELSE cron_at END,
+         finished_at=CASE WHEN finished<?1 THEN unixepoch() ELSE finished_at END,
+         failure=CASE WHEN finished<?1 THEN ?2 ELSE failure END,
+         finished=max(finished,?1)
+       WHERE slot=1`,
+    )
+      .bind(sequence, failure, Number(scheduled && failure === null))
+      .run();
+  }
 }
 
 async function route(req: Request, env: Env, ctx: ExecutionContext) {
@@ -81,7 +104,15 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
   if (method === "GET") {
     if (/^\/sources\/[a-f0-9]{64}$/.test(path))
       return json(await original(env, path.slice(9)));
-    if (path === "/ops") return json(await env.DB.prepare(whatsAppOps).first());
+    if (path === "/ops") {
+      const status = await env.DB.prepare(
+        `SELECT q.*, max(0,unixepoch()-finished_at) AS tickAgeSeconds,
+           max(0,unixepoch()-cron_at) AS cronAgeSeconds, failure AS tickFailure
+         FROM tick_health CROSS JOIN (${whatsAppOps}) q WHERE slot=1`,
+      ).first();
+      if (!status) throw new Failure(500, "Tick state unavailable");
+      return json(status);
+    }
     if (path === "/inbox") {
       await due(env);
       const [reminders, replies, queued] = await env.DB.batch<
@@ -208,6 +239,6 @@ export default {
     }
   },
   async scheduled(_controller, env) {
-    await tick(env);
+    await tick(env, true);
   },
 } satisfies ExportedHandler<Env>;

@@ -108,7 +108,7 @@ npm run loom -- watch
 
 The optional WhatsApp adapter saves signed owner texts in D1 before acknowledging them. It drafts replies in the background using local retrieval or Ollama. Check `inbox` for queued messages and drafts. Sending requires `approve <id>`. Each draft has a fresh approval ID, including after a replay. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
 
-For [local operator alerts](docs/monitor.md), run `node scripts/monitor.mjs` in a separate terminal. Use `--once` for a single check. The monitor reads aggregate counts and delays without processing jobs or printing messages.
+For [local operator alerts](docs/monitor.md), run `node scripts/monitor.mjs` in a separate terminal. Use `--once` for a single check. The monitor checks completed ticks, indexing failures and aggregate queue health without processing jobs or printing messages. Add `--cron` to require successful scheduled ticks independently of manual runs.
 
 ## Other clients
 
@@ -129,7 +129,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /reminders | `{body,due}` |
 | POST /tick | `{}` |
 | GET /inbox | Outstanding reminders, reply drafts and queued WhatsApp jobs |
-| GET /ops | Owner-only [queue delays and uncertain send counts](docs/monitor.md) |
+| GET /ops | Owner-only [tick, indexing and queue health](docs/monitor.md) |
 | POST /ack-reply | `{id}` after [manual reconciliation](docs/monitor.md#acknowledge-an-uncertain-reply) of an uncertain send |
 | POST /ack, POST /approve | `{id}` for a reminder or draft respectively |
 
