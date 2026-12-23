@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2, 3, 4, 5, 6, 7].includes(version)
+    ![1, 2, 3, 4, 5, 6, 7, 8].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -91,6 +91,7 @@ function verify(db) {
     );
     tables.set("turn_inputs", "turn_id,passage_id,position");
   }
+  if (version >= 8) tables.set("reminders", "id,due,body,body_digest,state");
   const columns = db.prepare(
     "SELECT name FROM pragma_table_info(?) ORDER BY cid",
   );
@@ -130,6 +131,21 @@ function verify(db) {
     db.prepare("PRAGMA foreign_key_check").get()
   )
     throw new BackupError("Native integrity check failed.");
+
+  if (version >= 8) {
+    for (const { body, body_digest } of db
+      .prepare("SELECT body,body_digest FROM reminders")
+      .iterate()) {
+      if (
+        typeof body_digest !== "string" ||
+        !/^[0-9a-f]{64}$/.test(body_digest) ||
+        (body !== null &&
+          (typeof body !== "string" ||
+            createHash("sha256").update(body).digest("hex") !== body_digest))
+      )
+        throw new BackupError("Damaged reminder.");
+    }
+  }
 
   for (const { id, blob } of db
     .prepare(

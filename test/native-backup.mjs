@@ -174,7 +174,95 @@ test("restore recovers committed WAL history, citations and aliases without cred
   });
 });
 
-for (const version of [5, 6])
+const overdue = {
+  id: "pier",
+  due: "2020-01-01T10:00:00.000Z",
+  body: "Meet Zoë at the pier",
+};
+const future = {
+  id: "tickets",
+  due: "2099-01-01T10:00:00.000Z",
+  body: "Book ferry tickets",
+};
+
+for (const snapshot of ["before", "after"])
+  test(`restore preserves reminder retries from a snapshot ${snapshot} dismissal`, async (t) => {
+    const { service, restored, file, run } = fixture(t);
+    const api = await service.start();
+    await api("/reminders", overdue);
+    await api("/reminders", future);
+    if (snapshot === "before") run("create");
+    await api("/ack", { id: overdue.id });
+    await api("/reminders/cancel", { id: future.id });
+    if (snapshot === "after") run("create");
+    await service.crash();
+    const ciphertext = readFileSync(file);
+    run("restore");
+    const recovered = await service.start({
+      LOOM_DB: join(restored, "archive.sqlite"),
+    });
+    for (const reminder of [overdue, future]) {
+      assert.ok(!ciphertext.includes(reminder.body));
+      const { id, due } = reminder;
+      assert.deepEqual(await recovered("/reminders", reminder), { id, due });
+      const pending = snapshot === "before";
+      assert.deepEqual(await recovered("/reminders/status", { id }), {
+        id,
+        due,
+        state: pending
+          ? "pending"
+          : reminder === overdue
+            ? "acknowledged"
+            : "cancelled",
+        ready: pending && reminder === overdue,
+      });
+      await recovered("/reminders", { ...reminder, body: "Changed" }, 409);
+    }
+    const items =
+      snapshot === "before"
+        ? [
+            { ...overdue, ready: true },
+            { ...future, ready: false },
+          ]
+        : [];
+    assert.deepEqual(await recovered("/reminders/list", {}), {
+      items,
+      next: null,
+    });
+    assert.deepEqual(await recovered("/inbox", {}), {
+      items: items.slice(0, 1),
+      next: null,
+    });
+    assert.deepEqual(await recovered("/ack", { id: overdue.id }), {
+      id: overdue.id,
+      state: "acknowledged",
+    });
+    assert.deepEqual(await recovered("/reminders/cancel", { id: future.id }), {
+      id: future.id,
+      state: "cancelled",
+    });
+  });
+
+test("create rejects damaged pending bodies and dismissed reminder digests", async (t) => {
+  const { service, file, run } = fixture(t);
+  const api = await service.start();
+  await api("/reminders", overdue);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("UPDATE reminders SET body='Different text'");
+    assert.match(run("create", 1), /Damaged reminder/);
+    db.prepare(
+      "UPDATE reminders SET state='cancelled',body=NULL,body_digest=?",
+    ).run("z".repeat(64));
+    assert.match(run("create", 1), /Damaged reminder/);
+    assert.ok(!existsSync(file));
+  } finally {
+    db.close();
+  }
+});
+
+for (const version of [5, 6, 7])
   test(`version ${version} conversations survive restore without invented confirmations`, async (t) => {
     const { service, restored, run } = fixture(t);
     const api = await service.start();
@@ -195,13 +283,19 @@ for (const version of [5, 6])
       head,
       question: "When does it depart?",
       subject: "Willow ferry",
+      subject_confirmed: version === 7,
       model: "fixture",
     });
     await service.crash();
     const db = new DatabaseSync(service.file);
     try {
-      db.exec("ALTER TABLE turns DROP COLUMN subject_confirmed");
-      assert.match(run("create", 1), /Unexpected native schema/);
+      db.exec("DROP TABLE reminders");
+      if (version === 7)
+        assert.match(run("create", 1), /Incomplete native schema/);
+      if (version < 7) {
+        db.exec("ALTER TABLE turns DROP COLUMN subject_confirmed");
+        assert.match(run("create", 1), /Unexpected native schema/);
+      }
       if (version === 5) db.exec("ALTER TABLE turns DROP COLUMN subject");
       db.exec(`PRAGMA user_version=${version}`);
     } finally {
@@ -216,8 +310,12 @@ for (const version of [5, 6])
     assert.equal(saved.head, id);
     assert.equal(saved.turns[0].question, turn.question);
     assert.equal(saved.turns[0].subject, null);
-    assert.equal(saved.turns[1].subject, version === 6 ? "Willow ferry" : null);
-    assert.equal(saved.turns[1].subject_confirmed, false);
+    assert.equal(saved.turns[1].subject, version >= 6 ? "Willow ferry" : null);
+    assert.equal(saved.turns[1].subject_confirmed, version === 7);
+    assert.deepEqual(await recovered("/reminders/list", {}), {
+      items: [],
+      next: null,
+    });
   });
 
 for (const version of [1, 2, 3, 4])
@@ -229,7 +327,7 @@ for (const version of [1, 2, 3, 4])
     const db = new DatabaseSync(service.file);
     try {
       db.exec(
-        "DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
+        "DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
       );
       if (version < 4)
         db.exec(

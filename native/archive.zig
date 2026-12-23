@@ -129,6 +129,17 @@ const schema_v7 =
     \\PRAGMA user_version=7;
 ;
 
+const schema_v8 =
+    \\CREATE TABLE reminders(
+    \\ id TEXT PRIMARY KEY NOT NULL, due TEXT NOT NULL, body TEXT,
+    \\ body_digest TEXT NOT NULL CHECK(length(body_digest)=64),
+    \\ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','acknowledged','cancelled')),
+    \\ CHECK((state='pending')=(body IS NOT NULL))
+    \\);
+    \\CREATE INDEX pending_reminders ON reminders(due,id) WHERE state='pending';
+    \\PRAGMA user_version=8;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -154,7 +165,7 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5,6,7)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5,6,7,8)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
@@ -166,13 +177,15 @@ pub const Archive = struct {
             \\     AND name IN ('invalidate_turns_on_edit','invalidate_turns_on_delete'))=2))
             \\   AND (user_version<6 OR EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='subject' AND type='TEXT'))
             \\   AND (user_version<7 OR EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='subject_confirmed' AND type='INTEGER'))
+            \\   AND (user_version<8 OR (SELECT count(*) FROM pragma_table_info('reminders')
+            \\     WHERE name IN ('id','due','body','body_digest','state') AND type='TEXT')=5)
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         const version = if (std.mem.eql(u8, state, "empty")) 0 else try std.fmt.parseInt(usize, state, 10);
-        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5, schema_v6, schema_v7 };
+        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5, schema_v6, schema_v7, schema_v8 };
         for (migrations[version..]) |migration| try self.exec(migration);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
@@ -379,7 +392,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=8");
+    try db.exec("PRAGMA user_version=9");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));

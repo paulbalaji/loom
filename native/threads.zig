@@ -4,17 +4,9 @@ const records = @import("records.zig");
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
 
-fn validateThread(thread: Text) !void {
-    if (thread.len == 0 or thread.len > 64) return error.InvalidInput;
-    for (thread, 0..) |c, i| {
-        if (std.ascii.isAlphanumeric(c)) continue;
-        if (i == 0 or (c != '-' and c != '_' and c != '.')) return error.InvalidInput;
-    }
-}
-
 pub fn list(db: *Archive, alloc: Allocator, body: Text) !Text {
     const request = try records.parse(struct { after: ?Text = null }, alloc, body);
-    if (request.after) |name| try validateThread(name);
+    if (request.after) |name| try records.identifier(name);
     return try db.query(alloc,
         \\WITH page AS (
         \\ SELECT thread,max(id) head,count(*) total FROM turns
@@ -28,7 +20,7 @@ pub fn list(db: *Archive, alloc: Allocator, body: Text) !Text {
 
 pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
     const request = try records.parse(struct { thread: Text, beforeId: ?u64 = null }, alloc, body);
-    try validateThread(request.thread);
+    try records.identifier(request.thread);
     if (request.beforeId) |before| if (before == 0 or before > 9007199254740991) return error.InvalidInput;
     return try db.query(alloc,
         \\WITH page AS (
@@ -51,7 +43,7 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
 // have influenced the answer, and a fresh search can rank them differently.
 pub fn evidence(db: *Archive, alloc: Allocator, body: Text) !Text {
     const request = try records.parse(struct { thread: Text, turnId: u64 }, alloc, body);
-    try validateThread(request.thread);
+    try records.identifier(request.thread);
     if (request.turnId == 0 or request.turnId > 9007199254740991) return error.InvalidInput;
     return try db.query(alloc,
         \\WITH inputs AS (
@@ -79,7 +71,7 @@ fn checkHead(db: *Archive, alloc: Allocator, thread: Text, head: u64) !void {
 
 pub fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
     const request = try records.parse(struct { thread: Text, head: u64 }, alloc, body);
-    try validateThread(request.thread);
+    try records.identifier(request.thread);
     try db.exec("BEGIN IMMEDIATE");
     errdefer db.exec("ROLLBACK") catch {};
     try checkHead(db, alloc, request.thread, request.head);
@@ -168,7 +160,7 @@ fn checkEvidence(turn: Turn, hits: []const Hit) !void {
 
 pub fn append(db: *Archive, alloc: Allocator, body: Text) !Text {
     const turn = try records.parse(Turn, alloc, body);
-    try validateThread(turn.thread);
+    try records.identifier(turn.thread);
     if (!validText(turn.question, 4000) or !validText(turn.answer, 16000) or turn.inputs.len > 5 or turn.citations.len > 5) return error.InvalidInput;
     if (turn.model) |model| _ = try records.label(model);
     try db.exec("BEGIN IMMEDIATE");

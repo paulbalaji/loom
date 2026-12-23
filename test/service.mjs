@@ -21,9 +21,9 @@ test("a failed migration rolls back all schema changes and can be retried", asyn
   await service.crash();
   const db = new DatabaseSync(service.file);
   try {
-    // Recreate v1 and force a collision on the last table of the upgrade.
+    // Recreate v1 and force a collision during the upgrade.
     db.exec(
-      "DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; DROP INDEX recent_sources; DROP TABLE relationships; DROP TABLE briefing_delivery; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; DROP TABLE embeddings; PRAGMA user_version=1; CREATE TABLE embeddings(dummy)",
+      "DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; DROP INDEX recent_sources; DROP TABLE relationships; DROP TABLE briefing_delivery; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; DROP TABLE embeddings; PRAGMA user_version=1; CREATE TABLE embeddings(dummy)",
     );
     service.refuse();
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);

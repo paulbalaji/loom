@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 6 to schema 7 in one transaction. Older binaries cannot open schema 7. Subjects saved before this upgrade remain unconfirmed. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 7 to schema 8 in one transaction. Older binaries cannot open schema 8. Subjects saved before schema 7 remain unconfirmed. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -106,6 +106,28 @@ npm run loom:native -- relationships query.json
 To read the same history from the CLI, save the relationship ID from the proposal receipt in `history.json` as `{"id":"REPLACE_WITH_RELATIONSHIP_ID"}`. Run `npm run loom:native -- relationship-history history.json`. For older revisions add the returned `next` number as `revision` in the file and repeat. A null `next` ends the history.
 
 Replacing an original removes its relationships from the current workspace list. You can still inspect their history by ID from the CLI. Confirmed erasure removes the entire history associated with that source.
+
+## Local reminders
+
+Schedule a one-off reminder with the owner credential. Use a new, non-sensitive ID and a UTC timestamp ending in `Z`, with seconds or three fractional digits. The service accepts overdue reminders, so you can test the inbox immediately.
+
+```sh
+npm run loom:native -- remind r1 2024-01-01T12:00:00Z 'Collect telescope'
+npm run loom:native -- reminders
+npm run loom:native -- inbox
+npm run loom:native -- ack r1
+npm run loom:native -- reminder r1
+```
+
+Use `remind r2 2030-05-01T09:00:00Z - < reminder.txt` to keep the body out of command arguments and shell history. The CLI reads up to 4,000 UTF-8 bytes, including line breaks. IDs are case-sensitive and start with an ASCII letter or digit. The remaining characters can also include dots, underscores and hyphens, up to 64 characters in total.
+
+`reminders` lists all pending items. `inbox` shows only those due by the service clock. Each page holds up to ten items, earliest first, ordered by ID for ties. Pass the returned `next` ID to the same command until it returns null. Reads never dismiss a reminder. Use `ack ID` once due or `cancel-reminder ID` at any time while pending.
+
+For terminal notifications, run `npm run loom:native -- watch-reminders` in a private terminal. It checks immediately and every minute, printing each due item once per run. Stop with Ctrl+C. Items that came due during sleep or downtime appear on the next check. Restarting the watcher prints outstanding items again. There is no background installation or external delivery.
+
+After a lost response, run `reminder ID` to see the current state without the text. Retrying the same creation returns the original receipt even after dismissal. Changing the text or time requires a new ID. The first dismissal wins. Repeating it succeeds.
+
+Reminders stay separate from search, model input and the browser workspace. Dismissal clears the text in the active row and retains the ID, due time, state and a SHA-256 digest for retries. A digest can reveal that two messages were identical. SQLite files and older backups can retain text. Restoring a snapshot taken before dismissal makes the item pending again.
 
 ## Daily briefing
 
@@ -351,6 +373,10 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/relationships`, `/relationships/review` | Propose a cited link or review its latest revision. See [Review relationships](#review-relationships). |
 | POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). For the next page pass the returned `next` string as `before` with the same filters. A null `next` ends the list. |
 | POST `/relationships/history` | Requires a relationship `id`. Returns up to 10 revisions, starting at the latest or the optional inclusive `revision` number. Returns 404 for unknown or erased relationships. |
+| POST `/reminders` | Owner only. Accepts `id`, `due` and `body`. Returns `id` and normalized UTC `due`. Conflicting reuse returns 409. |
+| POST `/reminders/status` | Owner only. Accepts `id`. Returns `id`, `due`, `state` and `ready`. Unknown IDs return 404. |
+| POST `/reminders/list`, POST `/inbox` | Owner only. Optional `after` ID. Returns `items` with ID, due time, body and readiness, plus a `next` cursor. The inbox includes only due items. |
+| POST `/ack`, POST `/reminders/cancel` | Owner only. Accepts `id`. Returns `id` and state (`acknowledged` or `cancelled`). Early acknowledgement or an incompatible state returns 409. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first matching passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |

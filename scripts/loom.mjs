@@ -25,6 +25,19 @@ async function run() {
       const { questionCommand } = await import("./native-ask.mjs");
       return questionCommand(api, args);
     }
+    const reminders = [
+      "remind",
+      "reminder",
+      "reminders",
+      "inbox",
+      "ack",
+      "cancel-reminder",
+      "watch-reminders",
+    ];
+    if (reminders.includes(command)) {
+      const { reminderCommand } = await import("./native-reminders.mjs");
+      return reminderCommand(api, args);
+    }
     const files = new Map([
       ["provider-page", "/sync/page"],
       ["provider-retry", "/sync/retry"],
@@ -40,6 +53,7 @@ async function run() {
     ]);
     const commands = [
       ...questions,
+      ...reminders,
       ...files.keys(),
       "provider-export",
       "index",

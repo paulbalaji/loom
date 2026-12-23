@@ -76,6 +76,14 @@ pub fn digest(bytes: Text) [64]u8 {
     return std.fmt.bytesToHex(hash, .lower);
 }
 
+pub fn identifier(value: Text) !void {
+    if (value.len == 0 or value.len > 64) return error.InvalidInput;
+    for (value, 0..) |c, i| {
+        if (std.ascii.isAlphanumeric(c)) continue;
+        if (i == 0 or (c != '-' and c != '_' and c != '.')) return error.InvalidInput;
+    }
+}
+
 pub fn label(value: Text) !Text {
     const trimmed = std.mem.trim(u8, value, whitespace);
     if (trimmed.len == 0 or trimmed.len > 256 or std.mem.findScalar(u8, trimmed, 0) != null) return error.InvalidInput;
