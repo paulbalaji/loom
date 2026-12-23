@@ -48,6 +48,25 @@ test("a failed enqueue rolls back the whole batch without acknowledgement", asyn
   await waitForReplies(api, 2);
 });
 
+test("tick drains the rest of a webhook batch in groups of four", async (t) => {
+  const { mf, api } = await createTestWorker({ bindings: wa });
+  t.after(() => mf.dispose());
+  const ids = Array.from({ length: 9 }, (_, i) => "batch-" + i);
+  assert.equal(await deliver(mf, ids), 200);
+  await waitForReplies(api, 4);
+  assert.equal((await api("/inbox")).queued.length, 5);
+  await api("/tick", {});
+  const inbox = await api("/inbox");
+  assert.equal(inbox.replies.length, 8);
+  assert.deepEqual(
+    inbox.queued.map((job) => job.id),
+    [ids.at(-1)],
+  );
+  await api("/tick", {});
+  assert.equal((await api("/inbox")).replies.length, 9);
+  assert.deepEqual((await api("/inbox")).queued, []);
+});
+
 test("only the original enabled account and models can retry a job", async (t) => {
   let reviews = 0;
   const { mf, db, api, options } = await modelWorker(t, () =>
@@ -218,6 +237,33 @@ test("tick expires stale WhatsApp jobs before retrying", async (t) => {
   await api("/tick", {});
   assert.equal(reviews, 1);
   assert.equal(await db.prepare("SELECT 1 FROM whatsapp_jobs").first(), null);
+  assert.deepEqual((await api("/inbox")).replies, []);
+});
+
+test("the final batch rechecks ownership after staging the original", async (t) => {
+  let reviews = 0;
+  const { mf, db, api } = await modelWorker(t, () =>
+    ++reviews === 1 ? new Response(null, { status: 503 }) : accepted(),
+  );
+  assert.equal(await deliver(mf, "takeover"), 200);
+  await waitForRetry(db);
+  // Change ownership after the conditional staging update has matched.
+  await db
+    .prepare(`CREATE TRIGGER take_over AFTER UPDATE OF staged ON whatsapp_jobs
+      BEGIN UPDATE whatsapp_jobs SET owner='next' WHERE message=new.message; END`)
+    .run();
+  await db.prepare("UPDATE whatsapp_jobs SET available=0").run();
+  await api("/tick", {});
+  const job = await db
+    .prepare("SELECT owner,staged FROM whatsapp_jobs")
+    .first();
+  assert.equal(job.owner, "next");
+  assert.ok(await (await mf.getR2Bucket("ORIGINALS")).head(job.staged));
+  assert.equal(
+    await db.prepare("SELECT 1 FROM sources WHERE kind='chat'").first(),
+    null,
+  );
+  assert.equal(await db.prepare("SELECT 1 FROM turns").first(), null);
   assert.deepEqual((await api("/inbox")).replies, []);
 });
 
