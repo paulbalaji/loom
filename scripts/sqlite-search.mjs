@@ -34,14 +34,18 @@ function registerControl(db) {
 
 export function openSearch(
   path,
-  { model, embed, control = false, indexPath, table = false },
+  { model, embed, models, control = false, indexPath, table = false },
 ) {
+  if (models && (indexPath || table || model || embed))
+    throw new Error("Models require the versioned vector table");
   if (indexPath && table) throw new Error("Choose one vector layout");
-  const target = indexPath
-    ? "side.embeddings"
-    : table
-      ? "main.embeddings"
-      : null;
+  const target = models
+    ? "main.model_vectors"
+    : indexPath
+      ? "side.embeddings"
+      : table
+        ? "main.embeddings"
+        : null;
   const vectorJoin = target
     ? ` JOIN ${target} v ON v.passage_id=p.id AND v.source_id=p.source_id AND v.ordinal=p.ordinal `
     : "";
@@ -51,6 +55,7 @@ export function openSearch(
     readOnly: true,
     allowExtension: !control,
   });
+  let active, revision;
   try {
     if (control) registerControl(db);
     else {
@@ -63,14 +68,23 @@ export function openSearch(
     db.exec(
       "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000",
     );
+    active =
+      models &&
+      db.prepare(
+        "SELECT id,model,dimensions FROM model_versions WHERE state='active'",
+      );
+
+    // Read outside each statement snapshot. In the versioned archive, staging
+    // commits leave the active search unchanged and must not exhaust retries.
+    revision = db.prepare(
+      models
+        ? "SELECT revision AS data_version FROM main.search_revision"
+        : "PRAGMA main.data_version",
+    );
   } catch (error) {
     db.close();
     throw error;
   }
-
-  // Read on this connection outside statement snapshots. If another connection
-  // committed during ranking or citation lookup, discard that result entirely.
-  const revision = db.prepare("PRAGMA main.data_version");
   function stable(read) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = revision.get().data_version;
@@ -110,26 +124,50 @@ export function openSearch(
 
   function search(input) {
     const filters = searchInput.parse(input);
-    const { where, values, lexical, lexicalValues, relevance } =
-      searchPlan(filters);
-    let semantic = "off";
-    let vector = null;
-    if (model && filters.q) {
-      try {
-        const data = embed(filters.q);
-        if (!data?.length || data.length > 8192 || !data.every(Number.isFinite))
-          throw new Error("Invalid query vector");
-        vector = Float64Array.from(data);
-      } catch {
-        semantic = "unavailable";
+    const plan = searchPlan(filters);
+    // Cache only within this call. A retry spanning cutover must use the new
+    // provider even when both models happen to have the same dimension.
+    let cached;
+    return stable(() => {
+      const version = filters.q && active ? active.get() : null;
+      const key = models ? version?.id : model;
+      if (filters.q && key && cached?.key !== key) {
+        let vector = null;
+        try {
+          const provider = models ? models.get(version.model) : embed;
+          const data = provider(filters.q);
+          if (
+            data?.length &&
+            data.length <= 8192 &&
+            (!version || data.length === version.dimensions) &&
+            data.every(Number.isFinite)
+          )
+            vector = Float64Array.from(data);
+        } catch {
+          // Preserve keyword search while the selected provider is unavailable.
+        }
+        cached = { key, vector };
       }
-    }
+      const vector = key ? cached?.vector : null;
+      const fallback = !filters.q
+        ? "off"
+        : key
+          ? "unavailable"
+          : models
+            ? "unindexed"
+            : "off";
+      return rank(filters, plan, key, vector, fallback);
+    });
+  }
+
+  function rank(filters, plan, key, vector, semantic) {
+    const { where, values, lexical, lexicalValues, relevance } = plan;
     // Both rankings and the final visibility check share one SQLite statement.
     // Materialize just the IDs and sort keys, then hydrate the requested text.
     const vectors = vector
       ? `
       SELECT p.id,s.kind,loom_cosine(${vectorSource}.embedding,?) AS score
-      ${join} ${vectorJoin} ${where} AND ${vectorSource}.model=? ORDER BY score DESC,p.id DESC LIMIT 50`
+      ${join} ${vectorJoin} ${where} AND ${vectorSource}.${models ? "generation" : "model"}=? ORDER BY score DESC,p.id DESC LIMIT 50`
       : "SELECT NULL AS id,NULL AS kind,NULL AS score WHERE 0";
     const sql = `
       WITH words AS MATERIALIZED (
@@ -154,22 +192,19 @@ export function openSearch(
         LEFT JOIN visible ON 1 ORDER BY visible.position`;
     const args = [
       ...lexicalValues,
-      ...(vector ? [vector, ...values, model] : []),
+      ...(vector ? [vector, ...values, key] : []),
       ...values,
       filters.limit,
     ];
-    const statement = db.prepare(sql);
-    return stable(() => {
-      const rows = statement.all(...args);
-      if (vector) semantic = rows[0].indexed ? "active" : "unindexed";
-      const hits = rows
-        .filter((r) => r.id !== null)
-        .map(({ indexed, position, ...hit }) => ({
-          ...hit,
-          entities: JSON.parse(hit.entities),
-        }));
-      return { hits, semantic };
-    });
+    const rows = db.prepare(sql).all(...args);
+    if (vector) semantic = rows[0].indexed ? "active" : "unindexed";
+    const hits = rows
+      .filter((r) => r.id !== null)
+      .map(({ indexed, position, ...hit }) => ({
+        ...hit,
+        entities: JSON.parse(hit.entities),
+      }));
+    return { hits, semantic };
   }
   return {
     search,

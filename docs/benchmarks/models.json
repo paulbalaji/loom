@@ -1,0 +1,224 @@
+[
+  {
+    "pinned": false,
+    "count": 8192,
+    "dimensions": 768,
+    "batchSize": 128,
+    "sqlite": "3.54.1",
+    "pageSize": 4096,
+    "walAutoCheckpoint": 1000,
+    "unit": "bytes",
+    "snapshots": [
+      {
+        "phase": "before",
+        "main": 74530816,
+        "wal": 0,
+        "shm": 32768,
+        "total": 74563584,
+        "allocated": 74563584,
+        "live": 74530816
+      },
+      {
+        "phase": "stage-8192",
+        "main": 141918208,
+        "wal": 4449632,
+        "shm": 32768,
+        "total": 146400608,
+        "allocated": 146403328,
+        "live": 141918208
+      },
+      {
+        "phase": "activated",
+        "main": 141918208,
+        "wal": 4449632,
+        "shm": 32768,
+        "total": 146400608,
+        "allocated": 146403328,
+        "live": 141918208
+      },
+      {
+        "phase": "both-before-truncate",
+        "main": 141918208,
+        "wal": 4449632,
+        "shm": 32768,
+        "total": 146400608,
+        "allocated": 146403328,
+        "live": 141918208
+      },
+      {
+        "phase": "both",
+        "main": 141918208,
+        "wal": 0,
+        "shm": 32768,
+        "total": 141950976,
+        "allocated": 141950976,
+        "live": 141918208
+      },
+      {
+        "phase": "discard",
+        "main": 141918208,
+        "wal": 461472,
+        "shm": 32768,
+        "total": 142412448,
+        "allocated": 142413824,
+        "live": 74637312
+      },
+      {
+        "phase": "released-before-truncate",
+        "main": 141918208,
+        "wal": 461472,
+        "shm": 32768,
+        "total": 142412448,
+        "allocated": 142413824,
+        "live": 74637312
+      },
+      {
+        "phase": "released",
+        "main": 141918208,
+        "wal": 0,
+        "shm": 32768,
+        "total": 141950976,
+        "allocated": 141950976,
+        "live": 74637312
+      },
+      {
+        "phase": "vacuum",
+        "main": 74227712,
+        "wal": 74662672,
+        "shm": 163840,
+        "total": 149054224,
+        "allocated": 149057536,
+        "live": 74227712
+      },
+      {
+        "phase": "compacted-before-truncate",
+        "main": 74227712,
+        "wal": 74662672,
+        "shm": 163840,
+        "total": 149054224,
+        "allocated": 149057536,
+        "live": 74227712
+      },
+      {
+        "phase": "compacted",
+        "main": 74227712,
+        "wal": 0,
+        "shm": 163840,
+        "total": 74391552,
+        "allocated": 74391552,
+        "live": 74227712
+      }
+    ]
+  },
+  {
+    "pinned": true,
+    "count": 8192,
+    "dimensions": 768,
+    "batchSize": 128,
+    "sqlite": "3.54.1",
+    "pageSize": 4096,
+    "walAutoCheckpoint": 1000,
+    "unit": "bytes",
+    "snapshots": [
+      {
+        "phase": "before",
+        "main": 74530816,
+        "wal": 0,
+        "shm": 32768,
+        "total": 74563584,
+        "allocated": 74563584,
+        "live": 74530816
+      },
+      {
+        "phase": "stage-8192",
+        "main": 74530816,
+        "wal": 70880512,
+        "shm": 163840,
+        "total": 145575168,
+        "allocated": 145575936,
+        "live": 141918208
+      },
+      {
+        "phase": "activated",
+        "main": 74530816,
+        "wal": 70888752,
+        "shm": 163840,
+        "total": 145583408,
+        "allocated": 145584128,
+        "live": 141918208
+      },
+      {
+        "phase": "both-before-truncate",
+        "main": 141918208,
+        "wal": 70888752,
+        "shm": 163840,
+        "total": 212970800,
+        "allocated": 212971520,
+        "live": 141918208
+      },
+      {
+        "phase": "both",
+        "main": 141918208,
+        "wal": 0,
+        "shm": 163840,
+        "total": 142082048,
+        "allocated": 142082048,
+        "live": 141918208
+      },
+      {
+        "phase": "discard",
+        "main": 141918208,
+        "wal": 461472,
+        "shm": 163840,
+        "total": 142543520,
+        "allocated": 142544896,
+        "live": 74637312
+      },
+      {
+        "phase": "released-before-truncate",
+        "main": 141918208,
+        "wal": 461472,
+        "shm": 163840,
+        "total": 142543520,
+        "allocated": 142544896,
+        "live": 74637312
+      },
+      {
+        "phase": "released",
+        "main": 141918208,
+        "wal": 0,
+        "shm": 163840,
+        "total": 142082048,
+        "allocated": 142082048,
+        "live": 74637312
+      },
+      {
+        "phase": "vacuum",
+        "main": 74227712,
+        "wal": 74662672,
+        "shm": 163840,
+        "total": 149054224,
+        "allocated": 149057536,
+        "live": 74227712
+      },
+      {
+        "phase": "compacted-before-truncate",
+        "main": 74227712,
+        "wal": 74662672,
+        "shm": 163840,
+        "total": 149054224,
+        "allocated": 149057536,
+        "live": 74227712
+      },
+      {
+        "phase": "compacted",
+        "main": 74227712,
+        "wal": 0,
+        "shm": 163840,
+        "total": 74391552,
+        "allocated": 74391552,
+        "live": 74227712
+      }
+    ]
+  }
+]
