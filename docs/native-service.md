@@ -28,7 +28,7 @@ npm run loom:native -- ask 'Where is the telescope?'
 npm run loom:native -- briefing 2026-03-29 Europe/London
 ```
 
-Use `npm run loom:native -- source SOURCE_ID` with a hit's `source_id` to verify and retrieve the original. Edit a note by reusing its key. Search with `{"asOf":"..."}` using the first result's `recorded_at` to see the earlier version. A replay of an already recorded version leaves the current version in place.
+Use `npm run loom:native -- source SOURCE_ID` with a hit's `source_id` to verify and retrieve the original. Edit a note by reusing its key. Run `npm run loom:native -- versions note locker` to [find the earlier revision](#source-history) and ask what it said. A replay of an already recorded version leaves the current version in place.
 
 Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{"key":"sample"}'`. The default key is the filename. Choose distinct keys for files with the same name. Shell history can retain command arguments.
 
@@ -147,7 +147,7 @@ A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings
 
 ## Read-only questions
 
-`npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.
+`npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions by default. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.
 
 For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. Loom requests `think: false` for structured Ollama responses. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
 
@@ -159,6 +159,31 @@ npm run loom:native -- ask 'Where is the telescope?' '{"embedModel":"all-minilm"
 Each model requires an explicit option per invocation. `embedModel` adds [hybrid search](#local-embeddings) and sends just the question for embedding. Index that model first. On embedding failure the CLI falls back to keywords and reports `semantic: "unavailable"`. With only `embedModel` you still get excerpts.
 
 `chatModel` sends the question and retrieved passages to the model. A second request can include the proposed answer and exact quotes for review. The CLI uses the [same answer checks as the Worker](../README.md#chat-and-semantic-search). Before printing a generated answer it repeats the search with the same query vector. If any input or its rank changed, the command exits without printing the draft. A write after that final read can still supersede an answer. Follow the citations when checking a fact.
+
+### Source history
+
+Use the owner credential to find a source's revision dates. Supply the `kind` and `source_key` from a search hit. To inspect an earlier revision, use its `source_id` with `source` or its `recorded_at` with `ask`.
+
+```sh
+npm run loom:native -- versions note locker
+npm run loom:native -- ask 'Where is the telescope?' '{"asOf":"2026-03-29T14:05:00.123Z"}'
+```
+
+Replace the sample time with an actual `recorded_at`. The list contains up to ten versions, newest first, without originals. If `next` is present and non-null, pass that exact timestamp as the last argument to `versions note locker BEFORE` for the next page. A revision is visible from `recorded_at` up to but excluding `superseded_at`. A null end means current. Cancellation and reinstatement can leave a gap.
+
+### Ask about an earlier date
+
+To check what Monday's archive said about Friday's meeting, set `asOf` to Monday's cutoff and use Friday's time window. All three filters are optional. Each accepts UTC with seconds or three fractional digits and a trailing `Z`.
+
+```sh
+npm run loom:native -- ask 'Where is the Orchid meeting?' '{"asOf":"2028-07-31T18:00:00Z","from":"2028-08-04T00:00:00Z","until":"2028-08-05T00:00:00Z"}'
+```
+
+- `asOf` selects versions recorded by that instant, even when their events take place later. Omit it to check the latest venue. Erased sources stay unavailable.
+- `from` includes passages starting at that time and events still in progress. `until` excludes passages starting at or after that time. An undated note uses its recorded time. When both bounds are supplied, `from` must precede `until`.
+- The response echoes the selected bounds in UTC milliseconds, even without hits. Each citation identifies the source version and passage ordinal. Optional local generation and review receive the same bounds and evidence. The final search checks those bounds again.
+
+Historical questions use today's search index and any available embeddings. Later indexing can change the ranking. To see the passages actually used for a saved answer, [inspect its evidence](#inspect-a-saved-answer). Named chat rejects time filters.
 
 ## Saved conversations
 
@@ -309,6 +334,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | --- | --- |
 | POST `/sources` | Accepts `kind` (note, document, silvergrain or whatsapp), `key`, `raw` and optional `title`, `entities`. WhatsApp requires `dateOrder` and `offset`. Other sources accept optional `at` and `until`. Returns a version ID, insertion flag and passage count. |
 | GET `/sources/{id}` | Checks the stored envelope digest and returns the original and its recorded validity interval. |
+| POST `/sources/versions` | Owner only. Accepts `kind`, `key` and an optional exclusive UTC `before`. Returns up to ten `versions` and a `next` timestamp or null. Unknown and erased keys return an empty list. |
 | POST `/activity` | Accepts `{}` and lists up to 30 recent source versions. |
 | POST `/original` | Accepts `id` and returns the same verified record as GET `/sources/{id}`. |
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
