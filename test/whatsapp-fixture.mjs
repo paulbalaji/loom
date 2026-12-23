@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { createTestWorker } from "./worker.mjs";
+
+export async function waitFor(check) {
+  const deadline = performance.now() + 5000;
+  do {
+    const result = await check();
+    if (result) return result;
+    await delay(10);
+  } while (performance.now() < deadline);
+  assert.fail("Timed out waiting for WhatsApp processing");
+}
+
+export async function waitForReplies(api, count = 1) {
+  return waitFor(async () => {
+    const { replies } = await api("/inbox");
+    return replies.length === count && replies;
+  });
+}
 
 export const wa = {
   WA_OWNER: "111111",
@@ -18,16 +36,16 @@ export async function deliver(
   from = wa.WA_OWNER,
   key = wa.WA_APP_SECRET,
 ) {
-  const message = {
+  const messages = [id].flat().map((key) => ({
     type: "text",
-    id,
+    id: key,
     from,
     text: { body: "Willow" },
     timestamp: String(seconds),
-  };
+  }));
   const value = {
     metadata: { phone_number_id: wa.WA_PHONE_ID },
-    messages: [message],
+    messages,
   };
   const body = JSON.stringify({
     object: "whatsapp_business_account",

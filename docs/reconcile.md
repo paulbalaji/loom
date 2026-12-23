@@ -4,7 +4,7 @@ An interrupted import can write an original to R2 before its D1 transaction comm
 
 Run from the repository root on the machine holding the local archive. Use the normal `.wrangler/state` directory and the dedicated Loom originals bucket. This command works only with local bindings.
 
-1. Finish any [pending erasure](forget.md#interrupted-deletion). Stop sync, watch, the development server and other writers. Let in-flight imports finish. Keep writers stopped through verification.
+1. Finish any [pending erasure](forget.md#interrupted-deletion). Resolve [WhatsApp jobs](architecture.md#intake-and-retries) with staged originals first. Run a tick to clean up expired jobs. Stop sync, watch, the development server and other writers. Let in-flight imports finish. Keep writers stopped through verification.
 2. Make an [encrypted backup](backup.md) of the indexed archive. It excludes unreferenced objects. If an interrupted import contains the only copy of a file, recover it before cleanup.
 3. Preview with `node scripts/reconcile.mjs --offline`. Review the counts. `referenced` includes superseded source revisions. `unreferenced` counts deletion candidates with Loom's 64-character lowercase hexadecimal keys. `skipped` counts other unreferenced keys, which the command preserves. No raw data or object keys are printed.
 4. To permanently delete the candidates, replace `DIGEST` with the preview's `confirm` value and run `node scripts/reconcile.mjs --offline --confirm DIGEST`. The command reports the deleted count after verifying that the remaining indexed originals are present.

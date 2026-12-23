@@ -90,6 +90,14 @@ function open(bytes, key) {
 }
 
 async function snapshot({ DB, ORIGINALS }) {
+  if (
+    await DB.prepare(
+      "SELECT 1 FROM whatsapp_jobs WHERE expires>unixepoch() LIMIT 1",
+    ).first()
+  )
+    throw new BackupError(
+      "Drain or forget queued WhatsApp messages before backup.",
+    );
   if (await DB.prepare("SELECT 1 FROM pending_erases LIMIT 1").first())
     throw new BackupError("Finish pending erasures first.");
   if (

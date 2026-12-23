@@ -1,6 +1,6 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { deliver, wa } from "./whatsapp-fixture.mjs";
+import { deliver, wa, waitForReplies } from "./whatsapp-fixture.mjs";
 import { convertV4MiniflareOptions } from "miniflare";
 import { createTestWorker, owner, reader } from "./worker.mjs";
 let api;
@@ -244,15 +244,14 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   await add({ ...note, raw: "Meet at Willow Wharf." });
   assert.equal(await deliver(mf, "a", undefined, wa.WA_OWNER, "invalid"), 403);
   assert.equal(await deliver(mf, "a", undefined, "222222"), 200);
+  assert.equal(await db.prepare("SELECT 1 FROM whatsapp_jobs").first(), null);
   assert.deepEqual((await api("/inbox")).replies, []);
   const sent = Math.floor(Date.now() / 1000) - 10;
   const replay = (id, seconds) => deliver(mf, id, seconds);
   assert.equal(await replay("a", sent), 200);
   assert.equal(await replay("a", sent), 200);
   assert.equal(await replay("a", sent + 1), 200);
-  const drafts = (await api("/inbox")).replies;
-  assert.equal(drafts.length, 1);
-  const oldId = drafts[0].id;
+  const [{ id: oldId, body: oldBody }] = await waitForReplies(api);
   await api("/approve", { id: oldId }, 401, reader);
   // The same signed inbound message can return after a source was forgotten.
   const target = { kind: "note", key: note.key };
@@ -261,10 +260,10 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   assert.deepEqual((await api("/inbox")).replies, []);
   await add({ ...note, raw: "Willow moved to West Pier." });
   assert.equal(await replay("a", sent), 200);
-  const [replacement] = (await api("/inbox")).replies;
+  const [replacement] = await waitForReplies(api);
   const { id } = replacement;
   assert.notEqual(id, oldId);
-  assert.notEqual(replacement.body, drafts[0].body);
+  assert.notEqual(replacement.body, oldBody);
   await api("/approve", { id: oldId }, 409);
   assert.deepEqual(requests, []);
   const responses = await Promise.all(
@@ -289,7 +288,7 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
     await Promise.all([replay("b", sent), replay("b", sent + 1)]),
     [200, 200],
   );
-  assert.equal((await api("/inbox")).replies.length, 1);
+  const [failed] = await waitForReplies(api);
   const turns = await db
     .prepare(
       "SELECT count(*) n FROM turns t JOIN sources s ON s.id=t.source_id WHERE t.thread=? AND s.source_key=?",
@@ -297,7 +296,6 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
     .bind("wa:" + wa.WA_OWNER, "b")
     .first();
   assert.equal(turns.n, 1);
-  const [failed] = (await api("/inbox")).replies;
   offline = true;
   assert.equal((await api("/approve", { id: failed.id })).state, "unknown");
   await api("/approve", { id: failed.id }, 409);

@@ -4,6 +4,8 @@ For the standalone Zig service use [native backup and restore](native-service.md
 
 Use Node 26.1 or newer and the same repository revision on both machines. Run commands from the repository root. The local Worker, watchers and any other writers must be stopped throughout the export or restore. D1 and R2 cannot take a shared snapshot while writes continue.
 
+Before stopping the Worker, check `npm run loom -- inbox`. Export refuses unexpired WhatsApp jobs. Let them finish with `npm run loom -- tick` as they become due or [forget](forget.md) them explicitly. A job that reached five attempts must expire or be forgotten. Expired jobs and uncommitted originals stay out of the archive.
+
 ## Create
 
 Apply current local migrations with `npm run setup` before backing up an older checkout. Choose a private key location outside the repository and a separate destination for the archive. Create the key once. The commands refuse to overwrite files.

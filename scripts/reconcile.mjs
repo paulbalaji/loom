@@ -8,8 +8,9 @@ const digest = /^[a-f0-9]{64}$/;
 const batchSize = 1000;
 
 async function references(db, keys) {
-  const [pending, linked] = await db.batch([
+  const [pending, staged, linked] = await db.batch([
     db.prepare("SELECT 1 FROM pending_erases LIMIT 1"),
+    db.prepare("SELECT 1 FROM whatsapp_jobs WHERE staged IS NOT NULL LIMIT 1"),
     db
       .prepare(
         "SELECT id FROM sources WHERE id IN (SELECT value FROM json_each(?))",
@@ -18,6 +19,8 @@ async function references(db, keys) {
   ]);
   if (pending.results.length)
     throw new ReconcileError("Finish pending erasures first.");
+  if (staged.results.length)
+    throw new ReconcileError("Finish staged WhatsApp jobs first.");
   return new Set(linked.results.map((row) => row.id));
 }
 

@@ -1,24 +1,24 @@
-import { digest, now, search, stageImport } from "./memory";
+import { now, prepareImport, search, stageOriginal } from "./memory";
 import { answer } from "./models";
 import { Failure, type Chat, type Env } from "./types";
 
 // WhatsApp redeliveries can vary in timestamp. The message ID within the
 // owner's thread identifies a turn, while the source digest identifies a version.
-const priorTurn = `SELECT 1 FROM sources s JOIN turns t ON t.source_id=s.id
+export const priorTurn = `SELECT 1 FROM sources s JOIN turns t ON t.source_id=s.id
   WHERE s.kind='chat' AND s.source_key=? AND t.thread=?`;
-const active = `SELECT 1 FROM whatsapp_inflight
-  WHERE message=? AND owner=? AND expires>unixepoch()`;
+const active = `message=? AND owner=?
+  AND available>unixepoch() AND expires>unixepoch()`;
 
-type Incoming = { id: string; recipient: string; at: string };
-type Delivery = Incoming & { message: string; owner: string };
+type Delivery = {
+  id: string;
+  recipient: string;
+  at: string;
+  expires: string;
+  message: string;
+  owner: string;
+};
 
-function release(db: D1Database, delivery: Delivery) {
-  return db
-    .prepare("DELETE FROM whatsapp_inflight WHERE message=? AND owner=?")
-    .bind(delivery.message, delivery.owner);
-}
-
-export async function converse(env: Env, chat: Chat, incoming?: Incoming) {
+export async function converse(env: Env, chat: Chat, incoming?: Delivery) {
   if (
     (chat.provider === "ollama" && !env.OLLAMA_CHAT_MODEL) ||
     (chat.provider === "anthropic" &&
@@ -26,43 +26,6 @@ export async function converse(env: Env, chat: Chat, incoming?: Incoming) {
   )
     throw new Failure(409, "Requested provider is disabled");
   const thread = incoming ? "wa:" + incoming.recipient : "api:" + chat.thread;
-  if (!incoming) return saveTurn(env, chat, thread);
-  const message = await digest(JSON.stringify([thread, incoming.id]));
-  const owner = crypto.randomUUID();
-  // Claim before search (which can itself call an embedding model). A crashed
-  // worker can be replaced after two minutes, beyond three 20 s model calls.
-  const claim = await env.DB.prepare(
-    `INSERT INTO whatsapp_inflight(message,owner,expires)
-     SELECT ?,?,unixepoch()+120 WHERE NOT EXISTS (${priorTurn})
-     ON CONFLICT(message) DO UPDATE SET owner=excluded.owner,expires=excluded.expires
-     WHERE whatsapp_inflight.expires<=unixepoch()`,
-  )
-    .bind(message, owner, incoming.id, thread)
-    .run();
-  if (!claim.meta.changes) {
-    // Acknowledge only committed work. A slow or failed owner needs a retry.
-    for (const delay of [0, 100, 200, 400, 800]) {
-      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-      if (await env.DB.prepare(priorTurn).bind(incoming.id, thread).first())
-        return;
-    }
-    throw new Failure(503, "Delivery pending");
-  }
-  const delivery = { ...incoming, message, owner };
-  try {
-    return await saveTurn(env, chat, thread, delivery);
-  } catch (error) {
-    await release(env.DB, delivery).run();
-    throw error;
-  }
-}
-
-async function saveTurn(
-  env: Env,
-  chat: Chat,
-  thread: string,
-  incoming?: Delivery,
-) {
   const context = await search(env, { q: chat.message, limit: 5 });
   const history =
     chat.provider === "extract" || context.hits.length === 0
@@ -86,14 +49,7 @@ async function saveTurn(
     if (error instanceof Failure) throw error;
     throw new Failure(502, "Model unavailable");
   }
-  if (
-    incoming &&
-    !(await env.DB.prepare(active)
-      .bind(incoming.message, incoming.owner)
-      .first())
-  )
-    throw new Failure(503, "Delivery expired");
-  const { id, writes } = await stageImport(env, {
+  const { id, writes, blob } = await prepareImport(env, {
     kind: "chat",
     key: incoming?.id ?? crypto.randomUUID(),
     title: "Owner message",
@@ -101,6 +57,18 @@ async function saveTurn(
     at: incoming?.at,
     entities: [],
   });
+  if (writes.length) {
+    if (incoming) {
+      // Keep the original addressable for erasure even if the batch fails.
+      const staged = await env.DB.prepare(
+        `UPDATE whatsapp_jobs SET staged=? WHERE ${active}`,
+      )
+        .bind(id, incoming.message, incoming.owner)
+        .run();
+      if (!staged.meta.changes) throw new Failure(503, "Delivery expired");
+    }
+    await stageOriginal(env, id, blob);
+  }
   const body = response.answer;
   // Keep every input for erasure, even if the answer cites only a subset.
   const citations = context.hits.map(({ source_id, ordinal }) => ({
@@ -132,20 +100,25 @@ async function saveTurn(
     // constraint aborts the D1 batch before even the source version changes.
     statements.unshift(
       env.DB.prepare(
-        `INSERT INTO whatsapp_inflight(message,owner,expires)
-       SELECT ?,NULL,0 WHERE NOT EXISTS (${active})`,
-      ).bind(incoming.message, incoming.message, incoming.owner),
+        `INSERT INTO whatsapp_jobs(message)
+       SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM whatsapp_jobs WHERE ${active})`,
+      ).bind(incoming.message, incoming.owner),
     );
-    const expires = new Date(
-      Date.parse(incoming.at) + 23 * 3600_000,
-    ).toISOString();
     statements.push(
       env.DB.prepare(
         `INSERT INTO replies(id,recipient,body,expires,state)
          SELECT source_id,?,?,?,'pending' FROM turns WHERE source_id=? AND thread=?
          ON CONFLICT(id) DO NOTHING`,
-      ).bind(incoming.recipient, body.slice(0, 4000), expires, id, thread),
-      release(env.DB, incoming),
+      ).bind(
+        incoming.recipient,
+        body.slice(0, 4000),
+        incoming.expires,
+        id,
+        thread,
+      ),
+      env.DB.prepare(
+        "DELETE FROM whatsapp_jobs WHERE message=? AND owner=?",
+      ).bind(incoming.message, incoming.owner),
     );
   }
   await env.DB.batch(statements);

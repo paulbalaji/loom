@@ -141,11 +141,26 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
       .bind(chat.id)
       .run();
     originalApproval = (await store.api("/inbox")).replies[0].id;
+    await store.db
+      .prepare(
+        "INSERT INTO whatsapp_jobs(message,account,id,body,expires) VALUES('pending','account','id','synthetic',unixepoch()+3600)",
+      )
+      .run();
   } finally {
     await store.mf.dispose();
   }
   command("key", key);
   command("key", key, 1);
+  assert.match(command("create", archive, 1), /queued WhatsApp/);
+  assert.equal(existsSync(archive), false);
+  const pending = await worker(src, false);
+  try {
+    await pending.db
+      .prepare("UPDATE whatsapp_jobs SET expires=unixepoch()-1")
+      .run();
+  } finally {
+    await pending.mf.dispose();
+  }
   command("create", archive);
   command("create", archive, 1);
   const bytes = readFileSync(archive);
@@ -169,6 +184,10 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
   command("restore", archive, 1);
   const restored = await worker(dst, false);
   try {
+    assert.equal(
+      await restored.db.prepare("SELECT 1 FROM whatsapp_jobs").first(),
+      null,
+    );
     assert.deepEqual(
       (await restored.db.prepare("SELECT * FROM sync_deferred").all()).results,
       [deferred],

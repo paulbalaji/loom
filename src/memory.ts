@@ -24,21 +24,17 @@ export async function digest(data: string) {
   ).join("");
 }
 
-export async function stageImport(env: Env, source: Source) {
-  if (source.key.startsWith("loom-sync:"))
-    throw new Failure(400, "Reserved key");
-  const plan = await prepareImport(env, source);
-  if (plan.writes.length)
-    await env.ORIGINALS.put(plan.id, plan.blob, {
-      onlyIf: { etagDoesNotMatch: "*" },
-    });
-  return plan;
+export async function stageOriginal(env: Env, id: string, blob: string) {
+  await env.ORIGINALS.put(id, blob, {
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
 }
 
 export async function ingest(env: Env, source: Source) {
-  const plan = await stageImport(env, source);
+  const plan = await prepareImport(env, source);
   if (!plan.writes.length)
     return { id: plan.id, inserted: false, passages: plan.passages };
+  await stageOriginal(env, plan.id, plan.blob);
   const [, insert] = await env.DB.batch(plan.writes);
   return {
     id: plan.id,
@@ -52,6 +48,8 @@ export async function prepareImport(
   source: Source,
   observation?: string,
 ) {
+  if (observation === undefined && source.key.startsWith("loom-sync:"))
+    throw new Failure(400, "Reserved key");
   const blob = JSON.stringify({ ...source, observation });
   const id = await digest(blob);
   const db = env.DB;
