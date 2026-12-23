@@ -51,11 +51,21 @@ async function run() {
       "remember",
       "search",
       "source",
+      "versions",
       "forget",
       "identity",
     ];
     if (!commands.includes(command))
       throw new Error("Native commands are " + commands.join(", "));
+    if (command === "versions") {
+      if (!arg || !extra || args.length > 4)
+        throw new Error("Expected versions KIND KEY [BEFORE]");
+      return api("/sources/versions", {
+        kind: arg,
+        key: extra,
+        before: options,
+      });
+    }
     if (command === "provider-export") {
       if (!/^[a-f0-9]{64}$/.test(arg ?? "") || !extra || options !== undefined)
         throw new Error("Expected a source ID and a new destination file");

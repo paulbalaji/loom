@@ -185,6 +185,25 @@ fn activity(db: *Archive, alloc: Allocator, body: Text) !Text {
     , &.{}) orelse error.Sqlite;
 }
 
+fn sourceVersions(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const request = try records.parse(struct { kind: Text, key: Text, before: ?Text = null }, alloc, body);
+    try records.kind(request.kind);
+    const key = try records.label(request.key);
+    const before = if (request.before) |v| try records.instant(alloc, v) else "";
+    // Archive.nextTime strictly increases within a kind and key, so the
+    // last returned timestamp is an exclusive cursor even across edits.
+    return try db.query(alloc,
+        \\WITH page AS (
+        \\ SELECT id,recorded_at,superseded_at FROM sources
+        \\ WHERE kind=?1 AND source_key=?2 AND (?3='' OR recorded_at<?3)
+        \\ ORDER BY recorded_at DESC LIMIT 11
+        \\)
+        \\SELECT json_object('next',CASE WHEN (SELECT count(*) FROM page)>10 THEN min(recorded_at) END,
+        \\ 'versions',json_group_array(json_object('source_id',id,'recorded_at',recorded_at,'superseded_at',superseded_at)))
+        \\FROM (SELECT * FROM page ORDER BY recorded_at DESC LIMIT 10)
+    , &.{ request.kind, key, before }) orelse error.Sqlite;
+}
+
 fn original(db: *Archive, alloc: Allocator, id: Text) !Text {
     if (id.len != 64) return error.NotFound;
     try db.exec("BEGIN");
@@ -205,6 +224,7 @@ pub const Api = struct {
         if (method == .GET and std.mem.startsWith(u8, path, "/sources/")) return original(self.db, alloc, path["/sources/".len..]);
         if (method != .POST) return error.NotFound;
         if (eq(path, "/activity")) return activity(self.db, alloc, body);
+        if (eq(path, "/sources/versions")) return sourceVersions(self.db, alloc, body);
         if (eq(path, "/original")) {
             const request = try records.parse(struct { id: Text }, alloc, body);
             return original(self.db, alloc, request.id);

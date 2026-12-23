@@ -203,13 +203,30 @@ test("calendar preserves event bytes and DST boundaries, retires cancelled and m
   );
   assert.deepEqual(await hits(api, ""), []);
   assert.deepEqual(await hits(api, "Recital", hit.recorded_at), [hit]);
+  const target = { kind: hit.kind, key: hit.source_key };
+  const versions = () => api("/sources/versions", target);
+  const {
+    versions: [retired],
+  } = await versions();
+  assert.equal(retired.source_id, hit.source_id);
+  assert.ok(retired.recorded_at < retired.superseded_at);
   assert.equal(page(original).inserted, 1);
   const [back] = await hits(api, "Recital");
   assert.notEqual(back.source_id, hit.source_id);
-  const target = { kind: back.kind, key: back.source_key };
+  assert.ok(retired.superseded_at < back.recorded_at);
+  assert.deepEqual(await hits(api, "Recital", retired.superseded_at), []);
+  assert.deepEqual((await versions()).versions, [
+    {
+      source_id: back.source_id,
+      recorded_at: back.recorded_at,
+      superseded_at: null,
+    },
+    retired,
+  ]);
   const { confirm } = await api("/forget", target);
   await api("/forget", { ...target, confirm });
   assert.equal(page(original).excluded, 1);
+  assert.deepEqual(await versions(), { versions: [], next: null });
   assert.deepEqual(await hits(api, "Recital", hit.recorded_at), []);
   assert.deepEqual(await hits(api, "Recital"), []);
   for (const id of [hit.source_id, back.source_id])

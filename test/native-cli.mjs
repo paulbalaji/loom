@@ -97,6 +97,20 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
   const original = cli("remember", "locker", "The telescope is in locker 17.");
   const asOf = cli("source", original.id).recorded_at;
   const { id } = cli("remember", "locker", "The telescope is in locker 42.");
+  const { versions, next } = cli("versions", "note", "locker");
+  assert.equal(next, null);
+  assert.deepEqual(
+    versions.map((v) => v.source_id),
+    [id, original.id],
+  );
+  assert.equal(versions[1].recorded_at, asOf);
+  assert.equal(versions[1].superseded_at, versions[0].recorded_at);
+  assert.deepEqual(
+    cli("versions", "note", "locker", versions[0].recorded_at).versions,
+    [versions[1]],
+  );
+  assert.throws(() => cli("versions", "note"));
+  assert.throws(() => cli("versions", "note", "locker", asOf, "extra"));
   assert.equal(cli("source", id).original.key, "locker");
   assert.equal(cli("search", "telescope").hits[0].source_id, id);
   const input = join(dir, "request.json");
