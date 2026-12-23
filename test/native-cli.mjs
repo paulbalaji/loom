@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { dailyWindow } from "../scripts/native-briefing.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -190,8 +191,33 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
     watch.kill();
     await finished;
   }
-  // The MCP process needs only the search credential.
+  // Neither ask nor MCP needs the owner or management credential.
   renameSync(join(dir, "owner.token"), join(dir, "unavailable"));
+  renameSync(join(dir, "manage.token"), join(dir, "manage-unavailable"));
+  await t.test("ask returns cited excerpts without storing questions", () => {
+    const db = new DatabaseSync(join(dir, "archive.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      // Observe commits from other connections throughout both questions.
+      const version = db.prepare("PRAGMA data_version");
+      const before = version.get();
+      const result = cli("ask", "Where is the telescope?");
+      assert.equal(result.status, "excerpts");
+      assert.equal(result.semantic, "off");
+      assert.match(result.answer, /The telescope is in locker 42\./);
+      assert.deepEqual(result.citations, [{ source_id: id, ordinal: 0 }]);
+
+      const empty = cli("ask", "Aurora?", "{}");
+      assert.equal(empty.status, "insufficient");
+      assert.equal(empty.reason, "no_hits");
+      assert.deepEqual(empty.citations, []);
+      assert.throws(() => cli("ask", "Telescope?", '{"unknown":true}'));
+      assert.deepEqual(version.get(), before);
+    } finally {
+      db.close();
+    }
+  });
   const client = new Client({ name: "loom-test", version: "1" });
   const transport = new StdioClientTransport({
     command: process.execPath,

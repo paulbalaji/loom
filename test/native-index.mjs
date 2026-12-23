@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { archive, note, reader } from "./service-fixture.mjs";
 import { indexBatch, hybrid } from "../scripts/native-embeddings.mjs";
+import { ask } from "../scripts/native-ask.mjs";
+
+test("a native answer is withheld if its source changes during review", async (t) => {
+  const api = await archive(t).start();
+  await api("/sources", note);
+  const local = globalThis.fetch;
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.startsWith(api.url + "/")) return local(url, init);
+    assert.equal(url, "http://127.0.0.1:11434/api/chat");
+    assert.equal(init.headers.authorization, undefined);
+    if (++calls === 1)
+      return Response.json({
+        message: {
+          content: JSON.stringify({
+            answer: "Cedar Pier",
+            support: [{ number: 1, quote: note.raw }],
+          }),
+        },
+      });
+    await api("/sources", { ...note, raw: "Meet at Maple Pier." });
+    return Response.json({ message: { content: '{"supported":true}' } });
+  });
+  const search = (path, data) => api(path, data, 200, reader);
+  await assert.rejects(
+    ask(search, "Which pier?", { chatModel: "fixture" }),
+    /results changed/i,
+  );
+  assert.equal(calls, 2);
+  const current = await ask(search, "Which pier?");
+  assert.match(current.answer, /Maple Pier/);
+  assert.doesNotMatch(current.answer, /Cedar/);
+});
 
 test("local indexing resumes across crashes and model changes without mixing embeddings", async (t) => {
   const db = archive(t);

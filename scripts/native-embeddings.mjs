@@ -32,19 +32,19 @@ export async function indexBatch(api, model) {
   return { indexed: items.length, more };
 }
 
-export async function hybrid(api, model, q, filters = {}) {
+export async function queryEmbedding(model, q) {
   checkModel(model);
   if (!q?.trim()) throw new Error("Expected a search query");
-  let vector;
   try {
-    [vector] = await embed(model, [q]);
+    const [vector] = await embed(model, [q]);
+    return { model, vector };
   } catch {
-    const result = await api("/search", {
-      ...filters,
-      q,
-      embedding: undefined,
-    });
-    return { ...result, semantic: "unavailable" };
+    return undefined;
   }
-  return api("/search", { ...filters, q, embedding: { model, vector } });
+}
+
+export async function hybrid(api, model, q, filters = {}) {
+  const embedding = await queryEmbedding(model, q);
+  const result = await api("/search", { ...filters, q, embedding });
+  return embedding ? result : { ...result, semantic: "unavailable" };
 }

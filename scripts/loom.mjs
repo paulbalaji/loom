@@ -6,11 +6,25 @@ const native = process.argv[2] === "--native";
 const args = process.argv.slice(native ? 3 : 2);
 const [command, arg, extra, options] = args;
 const api = native
-  ? (await import("./service-config.mjs")).nativeClient("LOOM_TOKEN")
+  ? (await import("./service-config.mjs")).nativeClient(
+      command === "ask" ? "LOOM_READ_TOKEN" : "LOOM_TOKEN",
+    )
   : client("LOOM_TOKEN");
 
 async function run() {
   if (native) {
+    if (command === "ask") {
+      const { ask } = await import("./native-ask.mjs");
+      if (options !== undefined)
+        throw new Error("Expected a question and optional JSON options");
+      let settings;
+      try {
+        settings = JSON.parse(extra ?? "{}");
+      } catch {
+        throw new Error("Expected JSON options for ask");
+      }
+      return ask(api, arg, settings);
+    }
     const files = new Map([
       ["provider-page", "/sync/page"],
       ["provider-retry", "/sync/retry"],
