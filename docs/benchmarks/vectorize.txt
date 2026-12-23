@@ -1,0 +1,51 @@
+2026-12-23 / Node 26.15.1 / Miniflare 5.20261217.1 / Ollama 0.40.25
+all-minilm:latest 1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef
+Run 1. Deletion verified separately by GET 410 after the client rejected a successful DELETE response.
+model=all-minilm dimensions=384 cached queries=11 D1 /tick (including embedding)=349.30ms for 13 passages
+D1 semantic structured=false recall@5=0.778 (n=9) empty=2/2 p50=5.00ms (n=11) incomplete=[2,7]
+D1 semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=4.80ms (n=11) incomplete=[2,7]
+D1 hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=6.03ms (n=11) incomplete=[7,9]
+D1 hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=6.11ms (n=11) incomplete=[7]
+exact-f32 upsert through visibility=0.04ms for 13 passages
+exact-f32 semantic structured=false recall@5=0.778 (n=9) empty=2/2 p50=1.77ms (n=11) incomplete=[2,7]
+exact-f32 semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=1.78ms (n=11) incomplete=[2,7]
+exact-f32 hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=3.57ms (n=11) incomplete=[7,9]
+exact-f32 hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=3.64ms (n=11) incomplete=[7]
+Vectorize upsert through visibility=71121.74ms for 13 passages
+Vectorize semantic structured=false recall@5=0.667 (n=9) empty=2/2 p50=334.15ms (n=11) incomplete=[2,4,7]
+Vectorize semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=336.02ms (n=11) incomplete=[2,7]
+Vectorize hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=348.92ms (n=11) incomplete=[7,9]
+Vectorize hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=345.53ms (n=11) incomplete=[7]
+
+Run 2. Added index size and candidate count checks and accepted GET 410 during cleanup.
+model=all-minilm dimensions=384 cached queries=11 D1 /tick (including embedding)=362.99ms for 13 passages
+D1 semantic structured=false recall@5=0.778 (n=9) empty=2/2 p50=5.51ms (n=11) incomplete=[2,7]
+D1 semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=4.80ms (n=11) incomplete=[2,7]
+D1 hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=6.53ms (n=11) incomplete=[7,9]
+D1 hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=6.24ms (n=11) incomplete=[7]
+exact-f32 upsert through visibility=0.04ms for 13 passages
+exact-f32 semantic structured=false recall@5=0.778 (n=9) empty=2/2 p50=1.89ms (n=11) incomplete=[2,7]
+exact-f32 semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=1.76ms (n=11) incomplete=[2,7]
+exact-f32 hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=3.52ms (n=11) incomplete=[7,9]
+exact-f32 hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=3.38ms (n=11) incomplete=[7]
+Vectorize upsert through visibility=39570.92ms for 13 passages
+Vectorize semantic structured=false recall@5=0.778 (n=9) empty=2/2 p50=330.12ms (n=11) incomplete=[2,7]
+Vectorize semantic structured=true recall@5=0.778 (n=9) empty=2/2 p50=325.63ms (n=11) incomplete=[2,7]
+Vectorize hybrid structured=false recall@5=0.833 (n=9) empty=1/2 p50=323.82ms (n=11) incomplete=[7,9]
+Vectorize hybrid structured=true recall@5=0.889 (n=9) empty=1/2 p50=323.58ms (n=11) incomplete=[7]
+Vectorize unique candidates/query=13..13 over 44 queries
+Vectorize temporary index removal verified
+
+Local fixed-vector archive. Measured separately with Zig 0.17.1 and the Worker.
+Zig passages=1032 filter=entity semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=0.80ms (3 queries)
+Zig passages=1032 filter=time semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=0.61ms (3 queries)
+Zig passages=1032 filter=asOf semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=0.61ms (3 queries)
+Worker HTTP passages=1032 filter=entity semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=2.55ms (3 queries)
+Worker HTTP passages=1032 filter=time semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=1.83ms (3 queries)
+Worker HTTP passages=1032 filter=asOf semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=1.55ms (3 queries)
+D1 filter-first passages=1032 filter=entity semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=7.64ms (3 queries)
+D1 filter-first passages=1032 filter=time semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=8.82ms (3 queries)
+D1 filter-first passages=1032 filter=asOf semantic recall@5=1.00 hybrid recall@5=1.00 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=7.08ms (3 queries)
+Global top 100 passages=1032 filter=entity semantic recall@5=0.00 hybrid recall@5=0.60 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=4.28ms (3 queries)
+Global top 100 passages=1032 filter=time semantic recall@5=0.00 hybrid recall@5=0.60 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=4.12ms (3 queries)
+Global top 100 passages=1032 filter=asOf semantic recall@5=0.00 hybrid recall@5=0.60 unsupported hits=0 (1 query) stale hits=0 (3 queries) p50=3.93ms (3 queries)

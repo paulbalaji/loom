@@ -1,9 +1,15 @@
 import { z } from "zod";
-import { cosine } from "./cosine";
 import { passages } from "./connectors";
 import { embed } from "./models";
-import { fields, join, searchPlan, fuse } from "./search-plan";
-import { pack, unpack } from "./vectors";
+import {
+  fields,
+  join,
+  searchPlan,
+  fuse,
+  semanticMatches,
+  type Passage,
+} from "./search-plan.ts";
+import { pack } from "./vectors";
 import { Failure, type Env, type Search, type Source } from "./types";
 
 export const now = () => new Date().toISOString();
@@ -92,81 +98,7 @@ export async function original(env: Env, id: string) {
   return { ...source, original: JSON.parse(blob) };
 }
 
-type Passage = {
-  id: number;
-  source_id: string;
-  ordinal: number;
-  kind: string;
-  source_key: string;
-  recorded_at: string;
-  starts: string;
-  ends: string | null;
-  title: string;
-  body: string;
-  entities: string;
-};
-
 export type Hit = Omit<Passage, "entities"> & { entities: string[] };
-
-async function semanticMatches(
-  db: D1Database,
-  model: string,
-  query: string,
-  where: string,
-  values: string[],
-) {
-  const [vector] = await embed(model, [query]);
-  const pageSize = 128;
-  const page = (tables: string) =>
-    db.prepare(
-      "SELECT p.id,p.embedding" +
-        tables +
-        where +
-        " AND p.model=? AND p.id<? ORDER BY p.id DESC LIMIT ?",
-    );
-  let queryPage = page(join);
-  let before = Number.MAX_SAFE_INTEGER;
-  const best: { id: number; score: number }[] = [];
-  for (;;) {
-    const { results } = await queryPage
-      .bind(...values, model, before, pageSize)
-      .all<{ id: number; embedding: string }>();
-    if (!results.length && before === Number.MAX_SAFE_INTEGER) return;
-    for (const row of results) {
-      const stored = unpack(row.embedding, vector!.length);
-      if (!stored) continue;
-      const score = cosine(vector!, stored);
-      if (score >= 0.5) best.push({ id: row.id, score });
-    }
-    // Stable sorting keeps the newest ID first on ties, even across pages.
-    best.sort((a, b) => b.score - a.score);
-    if (best.length > 50) best.length = 50;
-    if (results.length < pageSize) break;
-    // Let SQLite use a selective source index for the first page. Once a
-    // full page matches, walk passage IDs instead of sorting all remaining
-    // embeddings again for every cursor.
-    if (before === Number.MAX_SAFE_INTEGER)
-      queryPage = page(
-        " FROM passages p CROSS JOIN sources s ON s.id=p.source_id ",
-      );
-    before = results.at(-1)!.id;
-  }
-  if (!best.length) return [];
-  // Recheck visibility when fetching the text of the winning passages.
-  const ids = best.map(({ id }) => id);
-  const hits = await db
-    .prepare(
-      "SELECT " +
-        fields +
-        join +
-        "JOIN json_each(?) pick ON pick.value=p.id" +
-        where +
-        " AND p.model=? ORDER BY pick.key",
-    )
-    .bind(JSON.stringify(ids), ...values, model)
-    .all<Passage>();
-  return hits.results;
-}
 
 export async function search(env: Env, filters: Search) {
   const { q, kind, limit } = filters;
@@ -176,7 +108,8 @@ export async function search(env: Env, filters: Search) {
   const model = env.OLLAMA_EMBED_MODEL;
   if (model && q) {
     try {
-      matches = await semanticMatches(env.DB, model, q, where, values);
+      const [vector] = await embed(model, [q]);
+      matches = await semanticMatches(env.DB, model, vector!, where, values);
       semantic = matches ? "active" : "unindexed";
     } catch {
       semantic = "unavailable";

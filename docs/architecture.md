@@ -14,7 +14,7 @@ Start with one owner and a small archive. Keep a stable HTTP contract around ori
 | [D1](https://developers.cloudflare.com/d1/sql-api/sql-statements/) | Use locally | SQLite FTS5 handles lexical queries. A [transactional batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) updates version visibility, inserts passages and runs index triggers. |
 | [R2](https://developers.cloudflare.com/r2/reference/consistency/) | Use locally | Strong read-after-write consistency lets Loom store an original before publishing its reference. Keep the bucket private. |
 | [Queues](https://developers.cloudflare.com/queues/reference/delivery-guarantees/) | Defer | Bounded imports run synchronously. When larger sync jobs need retries, send source IDs and deduplicate consumers because delivery can repeat. |
-| [Vectorize](https://developers.cloudflare.com/vectorize/reference/client-api/) | Defer | Upserts become searchable asynchronously. First benchmark the local baseline. A future index should return passage IDs that D1 checks for current visibility. |
+| [Vectorize](https://developers.cloudflare.com/vectorize/reference/client-api/) | Benchmark only | The [synthetic comparison](retrieval.md#vectorize-comparison) found no hybrid recall gain. Filtering after a global top 100 can omit the only eligible passage. Keep local filter-first search and recheck candidate IDs against D1. |
 | [Durable Objects](https://developers.cloudflare.com/durable-objects/api/alarms/) | Defer | D1 conditional updates handle draft approval. Consider a per-owner coordinator for ordering or finer reminder timing. One alarm per object means scheduling the next due item and handling retries. |
 
 ## Memory lifecycle

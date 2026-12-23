@@ -1,4 +1,20 @@
+import { cosine } from "./cosine.ts";
+import { unpack } from "./vectors.ts";
 import { normalize, Failure, type Search } from "./types.ts";
+
+export type Passage = {
+  id: number;
+  source_id: string;
+  ordinal: number;
+  kind: string;
+  source_key: string;
+  recorded_at: string;
+  starts: string;
+  ends: string | null;
+  title: string;
+  body: string;
+  entities: string;
+};
 
 export const fields =
   "p.id,p.source_id,p.ordinal,s.kind,s.source_key,s.recorded_at,p.starts,p.ends,p.title,p.body,p.entities";
@@ -66,6 +82,86 @@ export function searchPlan(filters: Search) {
     relevance,
     lexicalValues: expression ? [...values, expression] : values,
   };
+}
+
+export async function semanticMatches(
+  db: D1Database,
+  model: string,
+  vector: number[],
+  where: string,
+  values: string[],
+) {
+  const pageSize = 128;
+  const page = (tables: string) =>
+    db.prepare(
+      "SELECT p.id,p.embedding" +
+        tables +
+        where +
+        " AND p.model=? AND p.id<? ORDER BY p.id DESC LIMIT ?",
+    );
+  let queryPage = page(join);
+  let before = Number.MAX_SAFE_INTEGER;
+  const best: { id: number; score: number }[] = [];
+  for (;;) {
+    const { results } = await queryPage
+      .bind(...values, model, before, pageSize)
+      .all<{ id: number; embedding: string }>();
+    if (!results.length && before === Number.MAX_SAFE_INTEGER) return;
+    for (const row of results) {
+      const stored = unpack(row.embedding, vector.length);
+      if (!stored) continue;
+      const score = cosine(vector, stored);
+      if (score >= 0.5) best.push({ id: row.id, score });
+    }
+    // Stable sorting keeps the newest ID first on ties, even across pages.
+    best.sort((a, b) => b.score - a.score);
+    if (best.length > 50) best.length = 50;
+    if (results.length < pageSize) break;
+    // Let SQLite use a selective source index for the first page. Once a
+    // full page matches, walk passage IDs instead of sorting all remaining
+    // embeddings again for every cursor.
+    if (before === Number.MAX_SAFE_INTEGER)
+      queryPage = page(
+        " FROM passages p CROSS JOIN sources s ON s.id=p.source_id ",
+      );
+    before = results.at(-1)!.id;
+  }
+  return visibleCandidates(
+    db,
+    model,
+    best.map(({ id }) => id),
+    where,
+    values,
+  );
+}
+
+// Candidate IDs carry rank only. Recheck visibility against D1 before
+// returning text, then limit the surviving hits in their original order.
+export async function visibleCandidates(
+  db: D1Database,
+  model: string,
+  ids: number[],
+  where: string,
+  values: string[],
+): Promise<Passage[]> {
+  if (!Array.isArray(ids) || ids.length > 100)
+    throw new Failure(400, "Expected at most 100 candidate IDs");
+  const picks = [...new Set(ids)];
+  if (picks.some((id) => !Number.isSafeInteger(id) || id < 1))
+    throw new Failure(400, "Invalid candidate ID");
+  if (!picks.length) return [];
+  const hits = await db
+    .prepare(
+      "SELECT " +
+        fields +
+        join +
+        "JOIN json_each(?) pick ON pick.value=p.id" +
+        where +
+        " AND p.model=? ORDER BY pick.key LIMIT 50",
+    )
+    .bind(JSON.stringify(picks), ...values, model)
+    .all<Passage>();
+  return hits.results;
 }
 
 export function fuse<T extends { id: number; kind: string }>(

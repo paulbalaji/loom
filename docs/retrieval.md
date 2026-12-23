@@ -72,6 +72,43 @@ Each p50 covers 11 sequential local queries, including query embedding when enab
 
 Separate deterministic tests use fixed vectors to check numerical ranking and a 17-passage model change across two batches. They check that keyword search remains available and a query cannot use embeddings from the previous model. Those vectors do not contribute to reported recall.
 
+## Vectorize comparison
+
+Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.
+
+With Ollama serving `all-minilm` locally, run `npm run bench:vectorize` for the D1 scan and an exhaustive float32 cosine control. Both use disposable Miniflare data. To include Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` and a temporary `CLOUDFLARE_API_TOKEN` with [Vectorize Write](https://developers.cloudflare.com/api/vectorize/methods/create/) and run `npm run bench:vectorize -- --remote`. The live option creates a random index and incurs [Vectorize usage](https://developers.cloudflare.com/vectorize/platform/pricing/). Only synthetic passage IDs, passage vectors and query vectors go to the index. Never substitute personal embeddings.
+
+Each run stores 13 vectors of 384 dimensions including one obsolete revision, then issues 44 queries. The client waits for the [upsert mutation](https://developers.cloudflare.com/api/vectorize/methods/info/), checks the count and requests up to [100 IDs and scores](https://developers.cloudflare.com/vectorize/platform/limits/) without metadata or values. The same 0.5 cutoff and D1 visibility checks apply before fusion. D1 supplies the text and checks the model, revision and filters. The script deletes its confirmed index in `finally` and verifies removal. After an interruption or an ambiguous create response, check for the run's `loom-eval-` index before revoking the token.
+
+The [two runs and tool versions](benchmarks/vectorize.txt) used identical cached query vectors across paths within each run. Each recall is the mean over nine answerable questions. Each p50 covers 11 sequential queries including two unsupported questions. These timings exclude query embedding. Local D1 uses Miniflare. The remote path includes REST from the test machine and a local D1 check. These are client measurements, unsuitable for predicting Worker binding latency.
+
+| Run | Mode | Filters | D1 recall@5 | Vectorize recall@5 | D1 p50 (ms/query) | Vectorize p50 (ms/query) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Semantic | None | 0.778 | 0.667 | 5.00 | 334.15 |
+| 1 | Semantic | Entity or time | 0.778 | 0.778 | 4.80 | 336.02 |
+| 1 | Hybrid | None | 0.833 | 0.833 | 6.03 | 348.92 |
+| 1 | Hybrid | Entity or time | 0.889 | 0.889 | 6.11 | 345.53 |
+| 2 | Semantic | None | 0.778 | 0.778 | 5.51 | 330.12 |
+| 2 | Semantic | Entity or time | 0.778 | 0.778 | 4.80 | 325.63 |
+| 2 | Hybrid | None | 0.833 | 0.833 | 6.53 | 323.82 |
+| 2 | Hybrid | Entity or time | 0.889 | 0.889 | 6.24 | 323.58 |
+
+The float32 control matched D1 recall throughout. The first remote semantic pass missed the corrected venue once. Only questions 8 and 9 receive filters, so the later venue hit cannot be attributed to filtering. Run 2 returned 13 distinct candidates on all 44 queries. Neither run exposed the obsolete venue. Hybrid returned a hit on one of two unsupported questions. Semantic returned none.
+
+Local embedding and both D1 indexing batches took 349.30 ms in run 1 and 362.99 ms in run 2. The additional Vectorize upload through observed mutation processing took 71.12 s and 39.57 s respectively for 13 precomputed vectors, including polling at roughly one-second intervals. Index creation and deletion are outside both measurements.
+
+## Filtered archive
+
+Run `npm run build:service` and then `node --test --test-concurrency=1 test/archive-native.mjs test/archive-worker.test.mjs`. Both suites also run in CI. The fixture uses two-dimensional test vectors to isolate filter placement. It has eight notes including one superseded revision and 1,024 WhatsApp messages that rank above every eligible passage. Each filter selects five relevant sources.
+
+| Filter | Local semantic recall@5 | Global top 100 semantic recall@5 | Local hybrid recall@5 | Global top 100 hybrid recall@5 |
+| --- | ---: | ---: | ---: | ---: |
+| Entity alias | 1.00 | 0.00 | 1.00 | 0.60 |
+| Time overlap | 1.00 | 0.00 | 1.00 | 0.60 |
+| Historical revision | 1.00 | 0.00 | 1.00 | 0.60 |
+
+Zig and the Worker matched on all three filters. Each row uses one query without lexical matches, one with three lexical matches and one unsupported query. Every path returned zero unsupported hits and zero stale hits. The global control ranks all vectors locally and takes 100 before applying filters. It demonstrates a cutoff even with perfect nearest-neighbour ranking. The separate boundary test in `test/vectorize-saturation.test.mjs` finds the last eligible hit at rank 100 and loses it at 101. The [latency diagnostics](benchmarks/vectorize.txt) have just three samples per filter.
+
 ## Older passages
 
 The scale test places the strongest semantic match before 639 newer, weaker matches. All 640 passages clear the cosine threshold. None contains the query term. The test checks the global winner, newest-first ordering on ties, an entity filter and the effect of superseding the winner on current and historical search.

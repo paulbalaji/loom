@@ -319,9 +319,6 @@ pre {
 .shipped {
   --thread: #257e76;
 }
-.active {
-  --thread: var(--rust);
-}
 .next {
   --thread: #183659;
 }
