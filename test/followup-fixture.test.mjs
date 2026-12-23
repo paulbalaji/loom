@@ -50,3 +50,21 @@ test("each reference value occurs in exactly one current source and an edit repl
     );
   }
 });
+
+test("a scored answer needs the target fact in both answer and citation without competing values", async () => {
+  const { score } = await import("../scripts/bench-followups.mjs");
+  const { expected } = cases[0];
+  const citations = [{ key: "coach", quote: "at 11:25" }];
+  assert.equal(score(expected, "11:25", citations), "correct");
+  assert.equal(score(expected, "11:25 or 16:45", citations), "wrong");
+  assert.equal(score(expected, "16:45", citations), "wrong");
+  assert.equal(
+    score(expected, "11:25", [{ key: "flight", quote: "11:25" }]),
+    "wrong",
+  );
+  assert.equal(
+    score(expected, "11:25", [{ key: "coach", quote: "departs" }]),
+    "wrong",
+  );
+  assert.equal(score(null, "11:25", citations), "unsupported");
+});

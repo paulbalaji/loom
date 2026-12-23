@@ -155,6 +155,76 @@ The count question was withheld before review in every round. Its source spelled
 
 The copy instruction helped on one repeated count. The replay matched “0.5” with “.5” on one repeated measurement. Both variants still proposed unrelated or conflicting quantities. No reviewer ran in this experiment. Keep the production prompt and literal matching. The production check now includes leading decimal punctuation in the original token, so “5 metres” cannot pass on a quote cut from “.5 metres”. Reformatting to “0.5 metres” can still lead to abstention.
 
+## Follow-up questions
+
+Keep reference resolution opt-in. Qwen3.5 9B is a useful starting point on this Mac. Expanding the question raised its score from 17 to 22 correct out of 22 answerable trials. Its median expanded turn took 1.72 seconds, compared with 4.63 seconds for Qwen3.8 27B at the same score. A correct final answer can hide a bad subject selection. In both repetitions of the supported mural question, it picked the suggested artist Kira as the subject even though the correct answer was Nico. Check the subject and the citation together.
+
+### Answerable questions
+
+Each model saw 11 synthetic questions twice. Plain uses the latest question. Expanded allows the model to copy a subject from the preceding owner question. Each column counts outcomes out of 22. A wrong citation counts as a wrong answer.
+
+| Ollama tag | Correct plain | Correct expanded | Wrong plain | Wrong expanded | Withheld plain | Withheld expanded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:7b | 16 | 17 | 1 | 1 | 5 | 4 |
+| qwen3.5:4b-q4_K_M | 11 | 15 | 1 | 1 | 10 | 6 |
+| qwen3.5:4b-q8_0 | 11 | 16 | 4 | 3 | 7 | 3 |
+| qwen3.5:9b-q4_K_M | 17 | 22 | 1 | 0 | 4 | 0 |
+| qwen3.8:27b-q4_K_M | 17 | 22 | 0 | 0 | 5 | 0 |
+
+### Controls and timing
+
+Each question had a matched control with missing or ambiguous evidence. A reply on a control means the service returned an answer where the fixture required abstention. The raw outcome label is `unsupported`. This conservative measure also counts replies that list both possible owners or say the answer is unknown. See the [actual replies, quotes, timings and decisions](benchmarks/followups.jsonl) to distinguish them. Withheld includes failed validation, rejected drafts and explicit abstentions.
+
+| Ollama tag | Replies plain / 22 | Replies expanded / 22 | Withheld plain / 22 | Withheld expanded / 22 | Median plain (ms) | Median expanded (ms) | Model (GB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:7b | 9 | 7 | 13 | 15 | 874.5 | 1006.5 | 4.68 |
+| qwen3.5:4b-q4_K_M | 6 | 4 | 16 | 18 | 645 | 873 | 3.32 |
+| qwen3.5:4b-q8_0 | 7 | 4 | 15 | 18 | 926.5 | 1073 | 5.16 |
+| qwen3.5:9b-q4_K_M | 12 | 7 | 10 | 15 | 1434.5 | 1722 | 6.55 |
+| qwen3.8:27b-q4_K_M | 9 | 6 | 13 | 16 | 4054 | 4628.5 | 17.74 |
+
+Timing covers 44 turns per column, including keyword search, model calls and saving. The expanded column adds the resolver time. It excludes initial archive setup and model preload. Model size is the decimal GB reported by Ollama on disk. Timing depends on reply length, abstentions, prompt caching and other activity on this laptop.
+
+Increasing the 4B model from Q4 to Q8 added one correct answer with expansion, but wrong answers increased from one to three and the median rose by 200 ms. The small sample does not support recommending the larger 4B download.
+
+### What the CLI would do
+
+The experiment reused the plain result when no subject was found. The [opt-in CLI](native-service.md#resolve-a-follow-up) instead requests a more specific question if no subject was identified or the model returned just a pronoun. Applying this stricter rule to the same recorded trials gives the following counts out of 44 if the flag were supplied every time, including for self-contained questions. This is an offline replay.
+
+| Ollama tag | Needs a subject | Correct | Wrong | Replies on controls | Other withheld |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| qwen2.5:7b | 31 | 6 | 0 | 2 | 5 |
+| qwen3.5:4b-q4_K_M | 24 | 9 | 0 | 1 | 10 |
+| qwen3.5:4b-q8_0 | 21 | 12 | 0 | 1 | 10 |
+| qwen3.5:9b-q4_K_M | 24 | 12 | 0 | 2 | 6 |
+| qwen3.8:27b-q4_K_M | 20 | 14 | 0 | 4 | 6 |
+
+The two 9B control replies left by the stricter check explicitly said the relevant fact was missing or unknown. The 27B model also picked Ruby both times after “Did Ruby meet Ewa at the summit?” and “Which language does she speak?”. A valid quote about Ruby cannot tell us which person the owner meant. See [#52](https://github.com/paulbalaji/loom/issues/52).
+
+A separate end-to-end check used Qwen3.5 9B with the opt-in flag, a Cedar ferry departing at 08:20 and a local train leaving at 09:30. After asking where the ferry departed from, “When does it leave?” returned 08:20 with a ferry citation. History preserved the question and subject through restart. Replacing the ferry note removed both turns.
+
+### Reproduce the comparison
+
+The [fixtures](../test/followup-fixture.mjs) were frozen in `531560d` and `dc94747`. The [runner](../scripts/bench-followups.mjs) at `e7f747f` used disposable Zig archives. Within each trial, both variants received identical prior turns. Prior questions used excerpts except for the model switch, which used Qwen2.5 3B. Editing a source removed its dependent history before the follow-up. Each changed query went through search, proposal, review when a draft passed validation, and a second search under the write lock. Order alternated by pair and round. Scoring requires the expected value in the reply and a quote from the correct source, and excludes a known competing value. It cannot establish full entailment. The two rounds repeat the same cases, and generation is stochastic.
+
+Measured with Zig 0.17.1, Node 26.15.1 and Ollama 0.40.25 on an Apple M5 Pro with 48 GB unified memory. Local inference used a 4096-token context, one request at a time, cloud disabled and `think: false`. A pilot with Qwen2.5 0.5B timed out during prior generation and was discarded. The 4B Q8 run used the same protocol after the CLI gained the opt-in flag, with that flag off. Models used their own sampling defaults. Runs were sequential, and other downloads and development work overlapped some trials. Use the [local server precautions](native-service.md#read-only-questions) and install Qwen2.5 3B and the target model before running.
+
+```sh
+npm run build:service
+LOOM_EVAL_CHAT_MODEL=qwen3.5:9b-q4_K_M npm run --silent bench:followups > /tmp/loom-followups.jsonl
+node scripts/score-followups.mjs /tmp/loom-followups.jsonl
+node scripts/score-followups.mjs
+```
+
+| Ollama tag | Quantization | Model digest |
+| --- | --- | --- |
+| qwen2.5:7b | Q4_K_M | `845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e` |
+| qwen3.5:4b-q4_K_M | Q4_K_M | `d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04` |
+| qwen3.5:4b-q8_0 | Q8_0 | `e15635ee93129fd2086640926e900c37589c5167561104abc3914bd6644c7e07` |
+| qwen3.5:9b-q4_K_M | Q4_K_M | `56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90` |
+| qwen3.8:27b-q4_K_M | Q4_K_M | `25b843619e944cd0ae6069f94ff4e5e26a16e109ccbc0a66a0f05979ed70098e` |
+| qwen2.5:3b | Q4_K_M | `357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b` |
+
 ## Vectorize comparison
 
 Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.

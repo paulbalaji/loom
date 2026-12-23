@@ -149,7 +149,7 @@ A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings
 
 `npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.
 
-For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
+For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. Loom requests `think: false` for structured Ollama responses. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
 
 ```sh
 npm run loom:native -- ask 'Where is the telescope?' '{"chatModel":"qwen2.5:7b"}'
@@ -176,13 +176,27 @@ Names are case-sensitive. Start with an ASCII letter or digit and use up to 64 l
 npm run loom:native -- chat astronomy 'Who has the telescope key?' '{"chatModel":"qwen2.5:7b"}'
 ```
 
-The [local model precautions and embedding options](#read-only-questions) also apply here. History can clarify a reference during drafting. Search and review use the current question, so repeat the subject if a follow-up like “Who has its key?” misses the relevant note. Older excerpts can be sent as history even if you originally read them offline.
+The [local model precautions and embedding options](#read-only-questions) also apply here. History can clarify a reference during drafting. By default, search and review use the current question. Repeat the subject when accuracy matters. Older excerpts can be sent as history even if you originally read them offline.
 
 The Zig service stores each question, result, status, chat model name, citations and ordered passage IDs separately from searchable sources. This includes unsuccessful answers with status `insufficient`. Before committing, it checks the thread head and repeats the search under the same write lock. If the thread or ranked input IDs changed, it rejects the turn. Check history before retrying an interrupted command in case it committed before the connection closed.
 
 **Retention.** Editing, retiring or forgetting a source removes the first turn that used it in each thread, including as uncited input, and every later turn in that thread. Later answers may depend on earlier replies. This is automatic, including during sync. Unrelated threads and earlier turns remain. Independently typed text in another conversation is outside this dependency check. Native backups include saved turns. Older backups, shell history and model logs may retain deleted material.
 
 **Inspect and delete.** Both listing commands return at most ten items. If `next` is present and non-null, use its value as the last argument to `threads AFTER_NAME` or `history astronomy BEFORE_ID`. History shows the newest page first, ordered oldest to newest within a page. Check `total` and review the latest page before deleting a conversation. Run `npm run loom:native -- forget-thread astronomy HEAD` with the numeric `head` from that review. This deletes the entire thread and leaves source records intact. A changed head invalidates the request.
+
+### Resolve a follow-up
+
+In a named conversation, `followUp` asks the local model to identify a subject from your immediately preceding question. Enable it for one question at a time. For example, after storing a note with the Cedar ferry timetable, try the following with an installed model.
+
+```sh
+npm run loom:native -- chat crossing 'Where does the Cedar ferry depart from?'
+npm run loom:native -- chat crossing 'When does it leave?' '{"chatModel":"qwen3.5:9b-q4_K_M","followUp":true}'
+npm run loom:native -- history crossing
+```
+
+This adds up to one local request containing only the two questions. It looks for an English pronoun and skips some potentially ambiguous questions. If it cannot copy a subject, Loom asks you to repeat the subject without the flag and saves no turn. `ask` and offline excerpts do not support this option.
+
+Check `subject` in the result. The model can choose the wrong name, especially if two people were mentioned. If it picked “Cedar ferry”, Loom uses “Cedar ferry: When does it leave?” for keyword search, optional embedding, drafting and review. The Zig service checks that the subject occurs in your previous question and repeats the search before writing. It saves the subject separately from the original wording. Only current sources can support the answer. See the [model comparison and limitations](retrieval.md#follow-up-questions).
 
 ## Local embeddings
 
@@ -260,7 +274,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
 | POST `/threads/list` | Owner only. Names, latest turn IDs and counts after the optional exclusive name `after`. |
 | POST `/threads/history` | Owner only. Accepts `thread` and optional exclusive `beforeId`. Returns the current `head` (0 for an empty thread), `total`, `turns` and `next`. |
-| POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs` and optional `embedding`. Replays a five-hit search. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
+| POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs`, optional `embedding` and optional `subject` with a chat model. The subject must be a literal span of up to 128 UTF-8 bytes from the preceding question. Replays a five-hit search including that subject. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
 | POST `/threads/forget` | Owner only. Requires `thread` and matching `head`. Returns the number of turns deleted. |
 | POST `/embeddings/pending` | Accepts a model name in `model`. Returns up to 16 passages missing an embedding for that model. |
 | POST `/embeddings` | Indexes a `source_id`, `ordinal`, `model` and `vector`. Use `embedding FILE` to supply the same JSON via the CLI. |
