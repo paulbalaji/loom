@@ -13,6 +13,7 @@ import {
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { questionCommand } from "../scripts/native-ask.mjs";
 import { archive, identity, note, owner, reader } from "./service-fixture.mjs";
 
 const cli = resolve("scripts/native-backup.mjs");
@@ -296,6 +297,59 @@ test("version 8 reminders upgrade without inventing calendar links", async (t) =
 });
 
 const calendar = { provider: "calendar", account: "synthetic@example.test" };
+
+test("reapplying a calendar erasure after restore clears linked data and blocks resync", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const api = await service.start();
+  const event = { key: "ferry", raw: "Board the ferry", at: overdue.due };
+  const page = { ...calendar, items: [event] };
+  const first = await api("/sync/page", page);
+  const [hit] = (await api("/search", {})).hits;
+  const target = { kind: hit.kind, key: hit.source_key };
+  const id = "depart";
+  await api("/reminders/event", { id, source_id: hit.source_id, minutes: 0 });
+  await api("/reminders", overdue);
+  const thread = "travel";
+  const turn = await questionCommand(api, ["chat", thread, "ferry"]);
+  assert.equal(turn.citations[0].source_id, hit.source_id);
+  const { checkpoint } = await api("/sync/page", {
+    ...calendar,
+    expected: first.checkpoint,
+    items: [],
+    deferred: [{ key: event.key, reason: "unreadable" }],
+  });
+  run("create");
+  const { confirm } = await api("/forget", target);
+  await api("/forget", { ...target, confirm });
+  await service.crash();
+
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  const inbox = { items: [{ ...overdue, ready: true }], next: null };
+  assert.deepEqual(await recovered("/inbox", {}), inbox);
+  assert.equal(
+    (await recovered("/threads/history", { thread })).calendar_pending,
+    true,
+  );
+  assert.equal((await recovered("/reminders/changes", {})).items[0].id, id);
+  const preview = await recovered("/forget", target);
+  assert.equal(preview.deferred, true);
+  assert.equal(preview.reminders, 1);
+  assert.equal(preview.turns, 1);
+  await recovered("/forget", { ...target, confirm: preview.confirm });
+
+  const next = await recovered("/sync/page", { ...page, expected: checkpoint });
+  assert.equal(next.excluded, 1);
+  assert.deepEqual((await recovered("/sync/deferred", calendar)).items, []);
+  await recovered("/sources/" + hit.source_id, undefined, 404);
+  await recovered("/reminders/status", { id }, 404);
+  await recovered("/threads/evidence", { thread, turnId: turn.id }, 404);
+  assert.deepEqual((await recovered("/threads/history", { thread })).turns, []);
+  assert.deepEqual((await recovered("/reminders/changes", {})).items, []);
+  assert.deepEqual(await recovered("/inbox", {}), inbox);
+});
 
 async function scheduleFerry(api) {
   const event = {
