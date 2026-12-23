@@ -454,3 +454,42 @@ Run `npm run bench:service` to reproduce the [synthetic trial](benchmarks/servic
 | Kill to first verified search, ms | 5.65 |
 | Search p50, ms/request | 0.294 |
 | Search p95, ms/request | 0.425 |
+
+### Thread history with deferred sync
+
+A single pending Gmail item made the calendar check in both history and append walk the thread's inputs. On SQLite 3.54.1, `EXPLAIN QUERY PLAN` starts with `turns_by_thread`, then visits inputs, passages, sources and deferred keys. The new `EXISTS` first probes `deferred_by_account` by provider. With no calendar retries it skips that walk. A completely empty queue already had SQLite's `IfEmpty` shortcut. When calendar retries exist, the original check still covers every earlier turn. Forcing a different join order could move the cost to large unrelated queues.
+
+[Raw samples](benchmarks/thread-history.jsonl) compare `f01dda7` with `92b4dff` on an Apple M5 Pro, macOS 27.3 arm64, Node 26.15.1, Zig 0.17.1 ReleaseSafe and SQLite 3.54.1. Eight pairs alternated which binary ran first. Each ran a fresh synthetic archive, one client, one passage per turn, ten warmups then 50 sequential reads per case. Each read checked the complete latest ten turns, cursor, totals and pause state against an independent expectation. Timing includes loopback HTTP and JSON decoding, excludes assertions and setup.
+
+| Deferred items | Turns | p50 before (ms/read) | p50 after (ms/read) | p95 before (ms/read) | p95 after (ms/read) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 10,000 | 0.511 | 0.513 | 0.647 | 0.632 |
+| Gmail | 10 | 0.345 | 0.339 | 0.463 | 0.422 |
+| Gmail | 10,000 | 2.376 | 0.432 | 2.502 | 0.732 |
+| Gmail and unrelated calendar | 10,000 | 2.355 | 2.370 | 2.457 | 2.513 |
+| Both plus oldest turn's event | 10,000 | 0.439 | 0.440 | 0.558 | 0.550 |
+
+Each cell is the median of eight nearest-rank percentiles. The Gmail-only long thread saw a 5.50× p50 speedup (ratio of medians, individual pairs 5.29× to 5.74×). The unrelated calendar case still scans history and p95 increased by 0.056 ms. All controls stayed within [the local thresholds](https://github.com/paulbalaji/loom/issues/70). These short warm runs don't establish production tails, append latency or throughput.
+
+Reproduce from this checkout with the pinned tools, Homebrew SQLite and jq. Run in a subshell. Keep stdout for the samples.
+
+```sh
+(
+set -e
+control=$(mktemp -d)
+trap 'rm -rf "$control"' EXIT
+git archive f01dda7 | tar -x -C "$control"
+(cd "$control" && npm run build:service >&2)
+npm run build:service >&2
+root=$PWD
+for pair in 1 2 3 4 5 6 7 8; do
+  if [ $((pair%2)) = 1 ]; then order="base candidate"; else order="candidate base"; fi
+  for version in $order; do
+    dir=$root
+    if [ "$version" = base ]; then dir=$control; fi
+    (cd "$dir"; node "$root/scripts/bench-thread-history.mjs") >"$control/sample"
+    jq -c --arg version "$version" --argjson pair "$pair" '{pair:$pair,version:$version} + .' "$control/sample"
+  done
+done
+)
+```
