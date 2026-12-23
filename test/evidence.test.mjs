@@ -140,6 +140,65 @@ test("invalid provider output and fabricated references fail closed", async (t) 
   assert.deepEqual(response.citations, []);
 });
 
+test("invented or truncated numbers are withheld before model review", async (t) => {
+  const { api, ask, queue, calls } = await fixture(t);
+  const torch = "My emergency torch uses AAA cells.";
+  const kit = "Kit 3 contains 13 cells rated at 1.5 volts.";
+  for (const [key, raw] of [
+    ["torch", torch],
+    ["kit", kit],
+  ])
+    await api("/sources", { kind: "note", key, raw });
+  for (const [message, answer, quote] of [
+    [
+      "How many batteries does my emergency torch require?",
+      "3 AAA cells.",
+      torch,
+    ],
+    ["How many cells in the kit?", "3 cells", "3 cells"],
+    ["How many cells in the kit?", "3 cells", "13 cells"],
+    ["How many cells in the kit?", "13 cells", "Kit 3"],
+    ["What voltage is the kit rated at?", "5 volts", kit],
+    ["What voltage is the kit rated at?", "-1.5 volts", kit],
+    ["What voltage is the kit rated at?", "５ volts", kit],
+  ]) {
+    const { hits } = await api("/search", { q: message, limit: 5 });
+    const number = hits.findIndex((h) => h.body.includes(quote)) + 1;
+    assert.ok(number);
+    queue.push(candidate(answer, quote, number));
+    const before = calls.length;
+    const result = await ask(message);
+    assert.equal(result.status, "insufficient");
+    assert.equal(result.reason, "unsupported_number");
+    assert.deepEqual(result.citations, []);
+    assert.equal(calls.length, before + 1);
+  }
+});
+
+test("numbers from separate exact quotes still require a positive review", async (t) => {
+  const { api, ask, queue, calls } = await fixture(t);
+  const facts = [
+    "The torch takes 3 cells.",
+    "Each torch cell supplies 1.5 volts.",
+  ];
+  for (const [i, raw] of facts.entries())
+    await api("/sources", { kind: "note", key: "equipment-" + i, raw });
+  const q = "How many cells power the torch and at what voltage?";
+  const { hits } = await api("/search", { q, limit: 5 });
+  const support = facts.map((quote) => ({
+    quote,
+    number: hits.findIndex((h) => h.body === quote) + 1,
+  }));
+  queue.push(
+    { answer: "3 cells at 1.5 volts each.", support },
+    { supported: true },
+  );
+  const result = await ask(q);
+  assert.equal(result.status, "answered");
+  assert.equal(result.citations.length, 2);
+  assert.equal(calls.length, 2);
+});
+
 test("model transport errors remain errors", async (t) => {
   const { mf, api } = await createTestWorker({
     bindings: { OLLAMA_CHAT_MODEL: "fixture" },

@@ -101,6 +101,7 @@ function insufficient(
     | "no_hits"
     | "declined"
     | "rejected"
+    | "unsupported_number"
     | "invalid_proposal"
     | "invalid_quote"
     | "invalid_verdict",
@@ -120,6 +121,10 @@ function parse(text: string): unknown {
     return null;
   }
 }
+
+// Require literal evidence for digits. The reviewer still needs to check
+// units, what a number refers to, and claims written entirely in words.
+const numberToken = /(?:(?<!\p{Nd})[+−-])?\p{Nd}+(?:[.,]\p{Nd}+)*/gu;
 
 export async function answer(
   env: Env,
@@ -162,12 +167,29 @@ export async function answer(
   if (!result.success) return insufficient("invalid_proposal");
   const { answer, support } = result.data;
   const citations = [];
+  const missing = new Set(answer.match(numberToken) ?? []);
   for (const { number, quote } of support) {
     const hit = hits[number - 1];
     if (!hit || !(hit.body.includes(quote) || hit.title.includes(quote)))
       return insufficient("invalid_quote");
+    if (missing.size) {
+      // A quote can itself truncate a number, e.g. "3 cells" in "13 cells".
+      for (const field of [hit.body, hit.title]) {
+        if (!field.includes(quote)) continue;
+        for (const token of field.matchAll(numberToken)) {
+          if (!missing.has(token[0])) continue;
+          const start = field.lastIndexOf(quote, token.index);
+          if (
+            start >= 0 &&
+            start + quote.length >= token.index + token[0].length
+          )
+            missing.delete(token[0]);
+        }
+      }
+    }
     citations.push({ source_id: hit.source_id, ordinal: hit.ordinal, quote });
   }
+  if (missing.size) return insufficient("unsupported_number");
   // A real quote can still be irrelevant. Review the question and full passage
   // context independently, without carrying earlier model conclusions forward.
   const verdict = await generate(

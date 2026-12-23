@@ -70,6 +70,10 @@ test("retrieval and generation have separate denominators, misses and latency", 
     unsupportedAbstentions: 2,
     unsupportedAnswers: 0,
     unsupportedAnswerIds: [],
+    withheld: {
+      answerable: { no_hits: [2] },
+      unsupported: { rejected: [3], no_hits: [4] },
+    },
     invalidIds: [],
     invalidByReason: {
       invalid_proposal: 0,

@@ -36,6 +36,7 @@ export async function evaluate(questions, stale, search, answer) {
     answerableAbstentionIds = [],
     unsupportedAnswerIds = [],
     invalidIds = [];
+  const withheld = { answerable: {}, unsupported: {} };
   const invalidByReason = {
     invalid_proposal: 0,
     invalid_quote: 0,
@@ -93,16 +94,22 @@ export async function evaluate(questions, stale, search, answer) {
       !hits.length,
       "Inconsistent no_hits response",
     );
-    if (Object.hasOwn(invalidByReason, reason)) {
+    const invalid = Object.hasOwn(invalidByReason, reason);
+    assert.ok(
+      invalid ||
+        ["no_hits", "declined", "rejected", "unsupported_number"].includes(
+          reason,
+        ),
+      "Unexpected abstention reason",
+    );
+    const group = expected.length ? withheld.answerable : withheld.unsupported;
+    (group[reason] ??= []).push(id);
+    if (invalid) {
       invalidIds.push(id);
       invalidByReason[reason]++;
       if (expected.length) invalidSupported++;
       continue;
     }
-    assert.ok(
-      ["no_hits", "declined", "rejected"].includes(reason),
-      "Unexpected abstention reason",
-    );
     if (expected.length) answerableAbstentionIds.push(id);
     else unsupportedAbstentions++;
   }
@@ -126,6 +133,7 @@ export async function evaluate(questions, stale, search, answer) {
           unsupportedAbstentions,
           unsupportedAnswers: unsupportedAnswerIds.length,
           unsupportedAnswerIds,
+          withheld,
           invalidIds,
           invalidByReason,
           invalidSupported,
