@@ -41,19 +41,22 @@ fn render(db: *Archive, alloc: std.mem.Allocator, from: []const u8, until: []con
     // source in this window, including messages after the first day.
     return try db.query(alloc,
         \\WITH matches AS (
-        \\ SELECT p.id,p.starts,row_number() OVER (PARTITION BY p.source_id ORDER BY p.starts,p.ordinal) AS position
+        \\ SELECT p.id,p.starts,d.source_key IS NOT NULL AS paused,
+        \\ row_number() OVER (PARTITION BY p.source_id ORDER BY p.starts,p.ordinal) AS position
         \\ FROM passages p JOIN sources s ON s.id=p.source_id
+        \\ LEFT JOIN sync_deferred d ON d.source_key=s.source_key AND d.provider='calendar'
         \\ WHERE (p.ordinal=0 OR s.kind='whatsapp') AND s.superseded_at IS NULL
         \\ AND p.starts<?2 AND (p.starts>=?1 OR p.ends>?1)
         \\), upcoming AS (
         \\ SELECT p.id,p.source_id,p.ordinal,p.title,p.body,p.starts,p.ends,s.kind,s.source_key
-        \\ FROM (SELECT id FROM matches WHERE position=1 ORDER BY starts,id LIMIT 21) m
+        \\ FROM (SELECT id FROM matches WHERE position=1 AND NOT paused ORDER BY starts,id LIMIT 21) m
         \\ JOIN passages p ON p.id=m.id JOIN sources s ON s.id=p.source_id
         \\)
-        \\SELECT json_object('items',json_group_array(json_object(
+        \\SELECT json_patch(json_object('items',json_group_array(json_object(
         \\ 'source_id',source_id,'ordinal',ordinal,'title',title,'body',body,
         \\ 'starts',starts,'ends',ends,'kind',kind,'source_key',source_key)),
-        \\ 'more',json(CASE WHEN (SELECT count(*) FROM upcoming)>20 THEN 'true' ELSE 'false' END))
+        \\ 'more',json(CASE WHEN (SELECT count(*) FROM upcoming)>20 THEN 'true' ELSE 'false' END)),
+        \\ json_object('deferred',nullif((SELECT count(*) FROM matches WHERE position=1 AND paused),0)))
         \\FROM (SELECT * FROM upcoming ORDER BY starts,id LIMIT 20)
     , &.{ from, until }) orelse error.Sqlite;
 }
