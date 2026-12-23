@@ -48,10 +48,19 @@ test("a failed enqueue rolls back the whole batch without acknowledgement", asyn
   await waitForReplies(api, 2);
 });
 
-test("tick drains the rest of a webhook batch in groups of four", async (t) => {
-  const { mf, api } = await createTestWorker({ bindings: wa });
+test("tick takes four jobs in availability order including overdue retries", async (t) => {
+  const { mf, db, api } = await createTestWorker({ bindings: wa });
   t.after(() => mf.dispose());
-  const ids = Array.from({ length: 9 }, (_, i) => "batch-" + i);
+  await db
+    .prepare(
+      "CREATE TRIGGER stop_draft BEFORE INSERT ON replies BEGIN SELECT raise(ABORT,'test'); END",
+    )
+    .run();
+  assert.equal(await deliver(mf, "overdue"), 200);
+  await waitForRetry(db);
+  await db.prepare("DROP TRIGGER stop_draft").run();
+  await db.prepare("UPDATE whatsapp_jobs SET available=unixepoch()-60").run();
+  const ids = Array.from({ length: 8 }, (_, i) => "batch-" + i);
   assert.equal(await deliver(mf, ids), 200);
   await waitForReplies(api, 4);
   assert.equal((await api("/inbox")).queued.length, 5);

@@ -8,7 +8,7 @@ CREATE TABLE whatsapp_jobs (
   generation TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
   body TEXT NOT NULL,
   expires INTEGER NOT NULL,
-  available INTEGER NOT NULL DEFAULT 0,
+  available INTEGER NOT NULL DEFAULT (unixepoch()),
   attempts INTEGER NOT NULL DEFAULT 0,
   staged TEXT,
   owner TEXT
