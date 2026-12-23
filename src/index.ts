@@ -14,7 +14,7 @@ import {
   searchInput,
   type Env,
 } from "./types";
-import { approve, webhook } from "./whatsapp";
+import { approve, retryWhatsApp, webhook } from "./whatsapp";
 
 function json(value: unknown, status = 200) {
   return Response.json(value, {
@@ -52,17 +52,15 @@ async function due(env: Env) {
 
 async function tick(env: Env) {
   await due(env);
-  await env.DB.prepare(
-    "DELETE FROM whatsapp_inflight WHERE expires<=unixepoch()",
-  ).run();
+  await retryWhatsApp(env);
   const indexed = await indexBatch(env);
   return { indexed };
 }
 
-async function route(req: Request, env: Env) {
+async function route(req: Request, env: Env, ctx: ExecutionContext) {
   const path = new URL(req.url).pathname;
   const method = req.method;
-  if (path === "/whatsapp") return webhook(req, env, await read(req));
+  if (path === "/whatsapp") return webhook(req, env, await read(req), ctx);
   const bearer = req.headers.get("authorization");
   const valid = (token?: string) =>
     token && token.length >= 32 && bearer === "Bearer " + token;
@@ -78,15 +76,22 @@ async function route(req: Request, env: Env) {
       return json(await original(env, path.slice(9)));
     if (path === "/inbox") {
       await due(env);
-      const [reminders, replies] = await env.DB.batch([
+      const [reminders, replies, queued] = await env.DB.batch([
         env.DB.prepare(
           "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
         ),
         env.DB.prepare(
           "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
         ).bind(now()),
+        env.DB.prepare(
+          "SELECT id,attempts,available,expires FROM whatsapp_jobs WHERE expires>unixepoch() ORDER BY expires LIMIT 100",
+        ),
       ]);
-      return json({ reminders: reminders!.results, replies: replies!.results });
+      return json({
+        reminders: reminders!.results,
+        replies: replies!.results,
+        queued: queued!.results,
+      });
     }
   }
   if (method !== "POST") throw new Failure(404, "Not found");
@@ -171,9 +176,9 @@ async function route(req: Request, env: Env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     try {
-      return await route(req, env);
+      return await route(req, env, ctx);
     } catch (error) {
       if (error instanceof Failure)
         return json({ error: error.message }, error.status);

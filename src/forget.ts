@@ -35,8 +35,9 @@ const snapshot = `
     (SELECT json_group_array(json_array(id,recorded_at)) FROM versions) AS versions,
     (SELECT json_group_array(json_array(id,revision)) FROM linked_claims) AS claims,
     (SELECT json_group_array(json_array(source_id,state)) FROM affected) AS turns,
-    d.slot,d.attempts
+    d.slot,d.attempts,j.generation,j.staged,j.owner,j.available
   FROM target t LEFT JOIN sync_deferred d ON t.kind='email' AND t.source_key=d.source_key
+  LEFT JOIN whatsapp_jobs j ON j.message=?
 `;
 
 function stale(): never {
@@ -74,19 +75,25 @@ export async function forget(env: Env, data: unknown) {
       };
     if (confirm !== pending.confirmation) stale();
   } else {
-    const view = await db.prepare(snapshot).bind(kind, key).first<{
+    const view = await db.prepare(snapshot).bind(kind, key, target).first<{
       versions: string;
       turns: string;
       claims: string;
       slot: number | null;
       attempts: number | null;
+      generation: string | null;
+      staged: string | null;
     }>();
     if (!view) throw new Failure(500, "Preview unavailable");
     const versions: [string, string][] = JSON.parse(view.versions);
     const turns: [string, string | null][] = JSON.parse(view.turns);
     if (slot !== null && slot !== view.slot) stale();
-    if (!versions.length && view.slot === null)
+    if (!versions.length && view.slot === null && view.generation === null)
       throw new Failure(404, "Unknown source");
+    // A failed draft can leave its original in R2 before D1 records a source.
+    const ids = versions.map(([id]) => id);
+    if (view.staged !== null && !ids.includes(view.staged))
+      ids.push(view.staged);
     const confirmation = await digest(
       JSON.stringify([
         target,
@@ -94,40 +101,48 @@ export async function forget(env: Env, data: unknown) {
         turns,
         view.claims,
         ...(view.slot === null ? [] : [view.slot, view.attempts]),
+        ...(view.generation === null ? [] : [view.generation, view.staged]),
       ]),
     );
     if (!confirm)
       return {
         ...selector,
         ...(view.slot !== null && { slot: view.slot }),
-        versions: versions.length,
+        ...(view.generation !== null && { queued: true }),
+        versions: ids.length,
         claims: JSON.parse(view.claims).length,
         turns: turns.length,
         replies: turns.filter(([, state]) => state !== null).length,
         confirm: confirmation,
       };
     if (confirm !== confirmation) stale();
+    // A worker holding a live lease may still be staging the original in R2.
+    // Only cancel the previewed job when the lease is idle or has expired.
     const receipt = await db
       .prepare(
         `
       INSERT INTO pending_erases(target,confirmation,ids,turn_ids,deferred_slot)
       SELECT ?,?,?,?,slot FROM (${snapshot})
       WHERE versions=? AND turns=? AND claims=? AND slot IS ? AND attempts IS ?
+        AND generation IS ? AND staged IS ? AND (owner IS NULL OR available<=unixepoch())
       ON CONFLICT(target) DO NOTHING RETURNING target
     `,
       )
       .bind(
         target,
         confirm,
-        JSON.stringify(versions.map(([id]) => id)),
+        JSON.stringify(ids),
         JSON.stringify(turns.map(([id]) => id)),
         kind,
         key,
+        target,
         view.versions,
         view.turns,
         view.claims,
         view.slot,
         view.attempts,
+        view.generation,
+        view.staged,
       )
       .first();
     if (!receipt) stale();

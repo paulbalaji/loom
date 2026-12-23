@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { converse } from "./chat";
-import { now } from "./memory";
+import { converse, priorTurn } from "./chat";
+import { digest, now } from "./memory";
 import { Failure, type Env } from "./types";
 
 const notification = z.object({
@@ -30,15 +30,117 @@ const notification = z.object({
   ),
 });
 
-export async function webhook(req: Request, env: Env, raw: Uint8Array) {
-  if (
-    !env.WA_OWNER ||
-    !env.WA_PHONE_ID ||
-    !env.WA_APP_SECRET ||
-    !env.WA_VERIFY_TOKEN
-  ) {
-    throw new Failure(404, "Disabled");
+const windowSeconds = 23 * 3600;
+const due =
+  "account=? AND available<=unixepoch() AND expires>unixepoch() AND attempts<5";
+
+type Enabled = Env &
+  Required<
+    Pick<Env, "WA_OWNER" | "WA_PHONE_ID" | "WA_APP_SECRET" | "WA_VERIFY_TOKEN">
+  >;
+
+function enabled(env: Env): env is Enabled {
+  return !!(
+    env.WA_OWNER &&
+    env.WA_PHONE_ID &&
+    env.WA_APP_SECRET &&
+    env.WA_VERIFY_TOKEN
+  );
+}
+
+function account(env: Enabled) {
+  return digest(
+    JSON.stringify([
+      env.WA_OWNER,
+      env.WA_PHONE_ID,
+      env.OLLAMA_CHAT_MODEL,
+      env.OLLAMA_EMBED_MODEL,
+    ]),
+  );
+}
+
+// Only the claiming invocation reads the text. A cancelled waitUntil leaves
+// a two-minute lease that the next scheduled run can reclaim.
+async function processJobs(
+  env: Enabled,
+  binding: string,
+  jobs: { generation: string }[],
+) {
+  for (const { generation } of jobs) {
+    const owner = crypto.randomUUID();
+    const job = await env.DB.prepare(
+      `UPDATE whatsapp_jobs SET owner=?, available=unixepoch()+120, attempts=attempts+1
+       WHERE generation=? AND ${due} RETURNING message,id,body,expires`,
+    )
+      .bind(owner, generation, binding)
+      .first<{ message: string; id: string; body: string; expires: number }>();
+    if (!job) continue;
+    try {
+      await converse(
+        env,
+        {
+          provider: env.OLLAMA_CHAT_MODEL ? "ollama" : "extract",
+          thread: "whatsapp",
+          message: job.body,
+        },
+        {
+          recipient: env.WA_OWNER,
+          at: new Date((job.expires - windowSeconds) * 1000).toISOString(),
+          expires: new Date(job.expires * 1000).toISOString(),
+          id: job.id,
+          message: job.message,
+          owner,
+        },
+      );
+    } catch {
+      await env.DB.prepare(
+        `UPDATE whatsapp_jobs SET owner=NULL,available=unixepoch()+(60 << (attempts-1))
+         WHERE generation=? AND owner=?`,
+      )
+        .bind(generation, owner)
+        .run();
+    }
   }
+}
+
+async function expireJobs(env: Env) {
+  const expired =
+    "expires<=unixepoch() AND (owner IS NULL OR available<=unixepoch())";
+  // Leave failed R2 cleanup retryable. An expired job cannot be claimed.
+  const { results } = await env.DB.prepare(
+    `SELECT generation,staged FROM whatsapp_jobs WHERE ${expired} AND staged IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM sources WHERE id=staged) LIMIT 100`,
+  ).all<{ generation: string; staged: string }>();
+  if (results.length)
+    await env.ORIGINALS.delete(results.map((row) => row.staged));
+  await env.DB.prepare(
+    `DELETE FROM whatsapp_jobs WHERE ${expired} AND (staged IS NULL
+     OR EXISTS (SELECT 1 FROM sources WHERE id=staged)
+     OR generation IN (SELECT value FROM json_each(?)))`,
+  )
+    .bind(JSON.stringify(results.map((row) => row.generation)))
+    .run();
+}
+
+export async function retryWhatsApp(env: Env) {
+  await expireJobs(env);
+  if (!enabled(env)) return;
+  const binding = await account(env);
+  const jobs = await env.DB.prepare(
+    `SELECT generation FROM whatsapp_jobs WHERE ${due} ORDER BY available,rowid LIMIT 4`,
+  )
+    .bind(binding)
+    .all<{ generation: string }>();
+  await processJobs(env, binding, jobs.results);
+}
+
+export async function webhook(
+  req: Request,
+  env: Env,
+  raw: Uint8Array,
+  ctx: ExecutionContext,
+) {
+  if (!enabled(env)) throw new Failure(404, "Disabled");
   if (req.method === "GET") {
     const params = new URL(req.url).searchParams;
     if (
@@ -71,6 +173,8 @@ export async function webhook(req: Request, env: Env, raw: Uint8Array) {
   if (!(await crypto.subtle.verify("HMAC", key, bytes, raw)))
     throw new Failure(403, "Forbidden");
   const event = notification.parse(JSON.parse(new TextDecoder().decode(raw)));
+  const binding = await account(env);
+  const writes = [];
   for (const entry of event.entry)
     for (const change of entry.changes) {
       if (
@@ -84,27 +188,39 @@ export async function webhook(req: Request, env: Env, raw: Uint8Array) {
         if (
           message.type !== "text" ||
           message.from !== env.WA_OWNER ||
+          message.id !== message.id.trim() ||
+          message.id.includes("\0") ||
+          message.id.startsWith("loom-sync:") ||
           !body ||
+          body.includes("\0") ||
           body.length > 4000 ||
           timestamp > Date.now() + 60_000 ||
-          timestamp < Date.now() - 23 * 3600_000
+          timestamp <= Date.now() - windowSeconds * 1000
         )
           continue;
-        await converse(
-          env,
-          {
-            provider: env.OLLAMA_CHAT_MODEL ? "ollama" : "extract",
-            thread: "whatsapp",
-            message: body,
-          },
-          {
-            id: message.id,
-            recipient: message.from,
-            at: new Date(timestamp).toISOString(),
-          },
+        const target = await digest(JSON.stringify(["chat", message.id]));
+        writes.push(
+          env.DB.prepare(
+            `INSERT INTO whatsapp_jobs(message,account,id,body,expires)
+           SELECT ?,?,?,?,? WHERE NOT EXISTS (${priorTurn})
+           ON CONFLICT(message) DO NOTHING RETURNING generation`,
+          ).bind(
+            target,
+            binding,
+            message.id,
+            body,
+            timestamp / 1000 + windowSeconds,
+            message.id,
+            "wa:" + message.from,
+          ),
         );
       }
     }
+  if (writes.length) {
+    const saved = await env.DB.batch<{ generation: string }>(writes);
+    const jobs = saved.flatMap((row) => row.results);
+    if (jobs.length) ctx.waitUntil(processJobs(env, binding, jobs.slice(0, 4)));
+  }
   return new Response("ok");
 }
 
