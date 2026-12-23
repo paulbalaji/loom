@@ -117,16 +117,18 @@ async function semanticMatches(
 ) {
   const [vector] = await embed(model, [query]);
   const pageSize = 128;
-  const page = db.prepare(
-    "SELECT p.id,p.embedding" +
-      join +
-      where +
-      " AND p.model=? AND p.id<? ORDER BY p.id DESC LIMIT ?",
-  );
+  const page = (tables: string) =>
+    db.prepare(
+      "SELECT p.id,p.embedding" +
+        tables +
+        where +
+        " AND p.model=? AND p.id<? ORDER BY p.id DESC LIMIT ?",
+    );
+  let queryPage = page(join);
   let before = Number.MAX_SAFE_INTEGER;
   const best: { id: number; score: number }[] = [];
   for (;;) {
-    const { results } = await page
+    const { results } = await queryPage
       .bind(...values, model, before, pageSize)
       .all<{ id: number; embedding: string }>();
     if (!results.length && before === Number.MAX_SAFE_INTEGER) return;
@@ -140,6 +142,13 @@ async function semanticMatches(
     best.sort((a, b) => b.score - a.score);
     if (best.length > 50) best.length = 50;
     if (results.length < pageSize) break;
+    // Let SQLite use a selective source index for the first page. Once a
+    // full page matches, walk passage IDs instead of sorting all remaining
+    // embeddings again for every cursor.
+    if (before === Number.MAX_SAFE_INTEGER)
+      queryPage = page(
+        " FROM passages p CROSS JOIN sources s ON s.id=p.source_id ",
+      );
     before = results.at(-1)!.id;
   }
   if (!best.length) return [];

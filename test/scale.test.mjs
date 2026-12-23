@@ -61,6 +61,12 @@ test("semantic search ranks older passages against every newer page", async (t) 
     "Lee: Parcel 636",
   ]);
 
+  assert.deepEqual(await search({ kind: "note" }), ["Bicycle helmet"]);
+  assert.deepEqual(await search({ kind: "whatsapp" }), [
+    "Lee: Parcel 638",
+    "Lee: Parcel 637",
+    "Lee: Parcel 636",
+  ]);
   await api("/sources", { kind: "note", key: "locker", raw: "Shoes" });
   assert.deepEqual(await search({ limit: 1 }), ["Lee: Parcel 638"]);
   assert.deepEqual(await search({ asOf, limit: 1 }), ["Bicycle helmet"]);
