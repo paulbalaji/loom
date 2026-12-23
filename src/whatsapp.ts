@@ -31,8 +31,20 @@ const notification = z.object({
 });
 
 const windowSeconds = 23 * 3600;
-const due =
-  "account=? AND available<=unixepoch() AND expires>unixepoch() AND attempts<5";
+const maxAttempts = 5;
+const due = `account=? AND available<=unixepoch() AND expires>unixepoch() AND attempts<${maxAttempts}`;
+
+// The fifth attempt can still succeed while its lease is live. Count the
+// entire queue before limiting the owner preview to its first 100 jobs.
+export const queuedWhatsApp = `
+  WITH jobs AS (
+    SELECT id,attempts,available,expires,
+      (attempts>=${maxAttempts} AND (owner IS NULL OR available<=unixepoch())) AS exhausted
+    FROM whatsapp_jobs WHERE expires>unixepoch()
+  )
+  SELECT id,attempts,available,expires,
+    count(*) OVER () AS total, sum(exhausted) OVER () AS exhaustedCount
+  FROM jobs ORDER BY exhausted DESC,expires,id LIMIT 100`;
 
 type Enabled = Env &
   Required<
