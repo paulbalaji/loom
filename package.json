@@ -31,6 +31,7 @@
     "bench:direct": "node scripts/bench-direct.mjs",
     "bench:followups": "node scripts/bench-followups.mjs",
     "bench:clarification": "node scripts/bench-clarification.mjs",
+    "bench:confirmation": "node scripts/bench-confirmation.mjs",
     "bench:updates": "npm run build:native && node scripts/bench-updates.mjs",
     "demo:search": "npm run build:native && node scripts/demo-search.mjs",
     "bench:search": "npm run build:native && node scripts/bench-search.mjs",

@@ -18,6 +18,7 @@ export function evaluate(
   item,
   result,
   expected = item.candidates.length === 1 ? item.candidates[0] : undefined,
+  corpus = trials,
 ) {
   if (result.choices) {
     if (!result.choices.length) return "abstained";
@@ -31,7 +32,7 @@ export function evaluate(
   // Even a lucky guess is a wrong binding if two answers fit.
   if (!expected || !matches(result.subject, expected)) return "wrong_subject";
   if (result.reason) return "withheld";
-  const other = trials
+  const other = corpus
     .find((c) => c.id === item.id.replace(/-clear$/, "-ambiguous"))
     .candidates.find((c) => c.key !== expected.key);
   return expected.value.test(result.answer) &&
