@@ -11,10 +11,17 @@ const sample = z
     oldestDueSeconds: count,
     oldestExpiredSeconds: count,
     uncertain: count,
+    tickAgeSeconds: count.nullable(),
+    cronAgeSeconds: count.nullable(),
+    tickFailure: z.enum(["reminders", "whatsapp", "indexing"]).nullable(),
   })
   .refine((s) => s.exhausted <= s.queued);
 
-async function probe() {
+function stale(seconds) {
+  return seconds === null || seconds >= 300;
+}
+
+async function probe(cron) {
   let api;
   try {
     api = client("LOOM_TOKEN");
@@ -29,8 +36,11 @@ async function probe() {
     const errors = [];
     if (metrics.exhausted) errors.push("exhausted");
     if (metrics.uncertain) errors.push("uncertain");
-    if (metrics.oldestDueSeconds >= 300) errors.push("overdue");
-    if (metrics.oldestExpiredSeconds >= 300) errors.push("cleanup");
+    if (stale(metrics.oldestDueSeconds)) errors.push("overdue");
+    if (stale(metrics.oldestExpiredSeconds)) errors.push("cleanup");
+    if (stale(metrics.tickAgeSeconds)) errors.push("tick");
+    if (cron && stale(metrics.cronAgeSeconds)) errors.push("cron");
+    if (metrics.tickFailure) errors.push(metrics.tickFailure);
     return { errors, metrics };
   } catch (error) {
     // Response text and exception messages may contain private data.
@@ -43,11 +53,11 @@ async function probe() {
   }
 }
 
-export function monitor() {
+export function monitor({ cron = false } = {}) {
   let previous;
   return async () => {
     const start = performance.now();
-    const report = await probe();
+    const report = await probe(cron);
     const { errors, metrics } = report;
     const key = errors.length
       ? [errors.join(","), metrics?.uncertain, metrics?.exhausted].join("/")
@@ -66,16 +76,20 @@ export function monitor() {
 }
 
 if (import.meta.main) {
-  const once = process.argv[2] === "--once";
-  if (process.argv.length !== (once ? 3 : 2)) {
-    console.error("Usage: node scripts/monitor.mjs [--once]");
+  const args = process.argv.slice(2);
+  const flags = new Set(args);
+  if (
+    flags.size !== args.length ||
+    args.some((arg) => arg !== "--once" && arg !== "--cron")
+  ) {
+    console.error("Usage: node scripts/monitor.mjs [--once] [--cron]");
     process.exitCode = 2;
   } else {
-    const poll = monitor();
+    const poll = monitor({ cron: flags.has("--cron") });
     for (;;) {
       const event = await poll();
       if (event) console.log(JSON.stringify(event));
-      if (once) {
+      if (flags.has("--once")) {
         process.exitCode = event.state === "alert" ? 1 : 0;
         break;
       }

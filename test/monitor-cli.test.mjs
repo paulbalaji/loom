@@ -8,6 +8,9 @@ const healthy = {
   oldestDueSeconds: 0,
   oldestExpiredSeconds: 0,
   uncertain: 0,
+  tickAgeSeconds: 0,
+  cronAgeSeconds: null,
+  tickFailure: null,
 };
 
 // Loaded in the CLI process. Check the request outside fetch so the monitor's
@@ -42,7 +45,7 @@ function mockFetch({ status = 200, body, failure }) {
   });
 }
 
-function monitor(response, errors = [], metrics) {
+function monitor(response, errors = [], metrics, args = ["--once"]) {
   const preload = `import assert from "node:assert/strict"; (${mockFetch})(${JSON.stringify(response)})`;
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
@@ -50,7 +53,7 @@ function monitor(response, errors = [], metrics) {
       "--import",
       "data:text/javascript," + encodeURIComponent(preload),
       "scripts/monitor.mjs",
-      "--once",
+      ...args,
     ],
     { encoding: "utf8", env: { LOOM_TOKEN: "synthetic-owner" }, timeout: 5000 },
   );
@@ -91,5 +94,44 @@ test("monitor --once classifies failures without printing private details", () =
   monitor({ body: "private-body" }, ["invalid"]);
   for (const queued of [undefined, -1, 0.5, "private-body"]) {
     monitor({ body: JSON.stringify({ ...healthy, queued }) }, ["invalid"]);
+  }
+});
+
+test("monitor --cron checks scheduled completions in either flag order", () => {
+  for (const args of [
+    ["--cron", "--once"],
+    ["--once", "--cron"],
+  ]) {
+    monitor({ body: JSON.stringify(healthy) }, ["cron"], healthy, args);
+  }
+});
+
+test("monitor rejects unknown and repeated flags", () => {
+  for (const args of [
+    ["--other"],
+    ["--once", "--once"],
+    ["--cron", "--cron"],
+  ]) {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["scripts/monitor.mjs", ...args],
+      { encoding: "utf8", env: { LOOM_TOKEN: "" }, timeout: 5000 },
+    );
+    assert.equal(status, 2);
+    assert.equal(stdout, "");
+    assert.equal(stderr, "Usage: node scripts/monitor.mjs [--once] [--cron]\n");
+  }
+});
+
+test("monitor rejects malformed or missing tick metrics without leaking details", () => {
+  for (const invalid of [
+    { tickFailure: "private-body" },
+    { tickFailure: undefined },
+    { tickAgeSeconds: undefined },
+    { cronAgeSeconds: undefined },
+    { tickAgeSeconds: -1 },
+    { cronAgeSeconds: 0.5 },
+  ]) {
+    monitor({ body: JSON.stringify({ ...healthy, ...invalid }) }, ["invalid"]);
   }
 });

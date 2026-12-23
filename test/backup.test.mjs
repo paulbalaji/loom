@@ -141,6 +141,8 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
       .bind(chat.id)
       .run();
     originalApproval = (await store.api("/inbox")).replies[0].id;
+    await (await store.mf.getWorker()).scheduled();
+    assert.notEqual((await store.api("/ops")).cronAgeSeconds, null);
     await store.db
       .prepare(
         "INSERT INTO whatsapp_jobs(message,account,id,body,expires) VALUES('pending','account','id','synthetic',unixepoch()+3600)",
@@ -260,7 +262,11 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
     assert.equal(inbox.reminders[0].id, reminder.id);
     assert.equal(inbox.replies[0].state, "unknown");
     assert.notEqual(inbox.replies[0].id, originalApproval);
-    assert.equal((await restored.api("/ops")).uncertain, 1);
+    const ops = await restored.api("/ops");
+    assert.equal(ops.uncertain, 1);
+    assert.equal(ops.tickAgeSeconds, null);
+    assert.equal(ops.cronAgeSeconds, null);
+    assert.equal(ops.tickFailure, null);
     assert.deepEqual(
       await restored.api("/ack-reply", { id: originalApproval }),
       { acknowledged: false },

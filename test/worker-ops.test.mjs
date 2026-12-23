@@ -3,6 +3,12 @@ import test from "node:test";
 import { deliver, wa, waitForReplies } from "./whatsapp-fixture.mjs";
 import { createTestWorker, reader } from "./worker.mjs";
 
+const noTicks = {
+  tickAgeSeconds: null,
+  cronAgeSeconds: null,
+  tickFailure: null,
+};
+
 test("only the owner can read aggregate Worker status", async (t) => {
   const { mf, api } = await createTestWorker();
   t.after(() => mf.dispose());
@@ -15,6 +21,7 @@ test("only the owner can read aggregate Worker status", async (t) => {
     oldestDueSeconds: 0,
     oldestExpiredSeconds: 0,
     uncertain: 0,
+    ...noTicks,
   });
 });
 
@@ -74,7 +81,12 @@ test("Worker status measures all configurations without processing private data"
   const { oldestDueSeconds, oldestExpiredSeconds, ...counts } =
     await api("/ops");
   const elapsed = Math.floor(Date.now() / 1000) - now;
-  assert.deepEqual(counts, { queued: 106, exhausted: 2, uncertain: 2 });
+  assert.deepEqual(counts, {
+    queued: 106,
+    exhausted: 2,
+    uncertain: 2,
+    ...noTicks,
+  });
   assert.ok(Number.isInteger(oldestDueSeconds));
   assert.ok(oldestDueSeconds >= 120 && oldestDueSeconds <= 120 + elapsed);
   assert.equal(oldestExpiredSeconds - oldestDueSeconds, 480 - 120);

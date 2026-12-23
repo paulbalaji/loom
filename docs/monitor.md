@@ -1,6 +1,6 @@
 # Worker alerts
 
-Use this check on the machine running the local Worker. Before upgrading, stop the Worker and let active sends finish. Apply [migration 0010](../migrations/0010_reply_attempts.sql) with `npm run setup` and restart with `npm run dev`. Keep `watch` or your normal tick schedule running separately.
+Use this check on the machine running the local Worker. Before upgrading, stop intake, let active work finish and stop the Worker. Apply migrations through [0011](../migrations/0011_tick_health.sql) with `npm run setup` and restart with `npm run dev`. Run `npm run loom -- watch` in a separate private terminal for local ticks, or use your normal schedule. The first check alerts until a tick finishes.
 
 ```sh
 node scripts/monitor.mjs --once
@@ -8,6 +8,8 @@ node scripts/monitor.mjs
 ```
 
 The first command writes one JSON line and exits with 0 for a healthy sample or 1 for an alert. Invalid arguments exit with 2. The second checks immediately and then waits one minute after each check. Stop it with Ctrl+C.
+
+Add `--cron` when the Worker should receive scheduled callbacks. For example, `node scripts/monitor.mjs --once --cron` requires a recent successful scheduled tick. Local `watch` and `npm run loom -- tick` use HTTP and cannot satisfy this extra check.
 
 Each request has a ten-second timeout. The first line reports `ok` or `alert`. It reports changes in error classes or the number of exhausted jobs or uncertain replies. The same totals can hide a change in which messages are affected. Run `--once` for current counts. A `cleared` line means a valid sample has no active alerts. A failed job can expire or be forgotten. Check the private inbox before drawing conclusions about a specific message.
 
@@ -17,6 +19,11 @@ Each request has a ten-second timeout. The first line reports `ok` or `alert`. I
 | --- | --- |
 | `config`, `auth` | Check that the owner token is available and matches the running Worker. Keep it out of logs. |
 | `unreachable`, `timeout`, `http`, `invalid` | Verify the process on port 8787, migrations and Worker revision. Check the next sample before assuming the queue is healthy. |
+| `tick` | No completed tick, or the latest result is at least five minutes old. Check the local watch loop or schedule. The monitor itself never triggers work. |
+| `cron` | No scheduled tick succeeded in the last five minutes. Check the cron trigger, handler duration and any stage failure. |
+| `reminders` | The tick failed while marking due reminders. Check D1 availability and migrations. |
+| `whatsapp` | Maintenance failed during expiry or retry processing. Check D1 and R2. Individual draft failures follow their own retry policy. |
+| `indexing` | The embedding batch failed. Check the configured model, its endpoint and D1. After fixing the cause, run a tick and verify semantic search. |
 | `exhausted` | A job used all five attempts. Review the affected jobs with `npm run loom -- inbox` in a private terminal. See [retry and expiry rules](architecture.md#intake-and-retries). |
 | `overdue` | A job has been eligible for five minutes. Check the tick schedule, backlog and original phone, owner and model settings. |
 | `cleanup` | A job expired at least five minutes ago and remains in D1. Check the schedule and R2 availability. |
@@ -32,10 +39,14 @@ An `acknowledged` result of `false` means nothing changed. Check the inbox again
 
 The process reads `LOOM_TOKEN` from the environment or the repository's `.dev.vars`. Use a trusted host because the token grants full owner access. The only request is `GET http://127.0.0.1:8787/ops`. The reader token cannot access it. The query checks all WhatsApp configurations and leaves reminders, jobs and approvals untouched.
 
-The output includes UTC time, route, probe duration in milliseconds, state and fixed error classes. Valid samples include `queued` and `exhausted` counts for unexpired work, `uncertain` replies, and the oldest delays since eligibility and expiry in seconds. The delay starts when a job becomes due, including after backoff or lease expiry. A quiet queue cannot establish that the scheduler, models, indexing or provider are working.
+The output includes UTC time, route, probe duration in milliseconds, state and fixed error classes. Valid samples include `queued` and `exhausted` counts for unexpired work, `uncertain` replies, and the oldest delays since eligibility and expiry in seconds. The delay starts when a job becomes due, including after backoff or lease expiry.
+
+D1 keeps one row with run counters, the latest completion time, the last successful scheduled completion time and the failing stage. `tickAgeSeconds` includes failed completions. `cronAgeSeconds` tracks successful scheduled completions only. Both are null before the first corresponding result. `tickFailure` names the stage of the newest completed run by start order, or is null. A late run cannot replace a newer result. [Restore](backup.md) starts fresh.
+
+A later success can clear a failure between polls. A tick with no eligible passages or with embeddings disabled can succeed without contacting a model. A healthy sample cannot verify that all passages are indexed or that a provider is reachable.
 
 The monitor keeps the previous alert classes and counts in memory until exit. It sends no external notifications and creates no log file. Terminal scrollback and any redirected output can reveal activity. Restrict access and clear those copies after the drill.
 
 ## Local drill
 
-With a disposable archive and no external integrations, start the continuous monitor. Once it prints `ok`, stop the development server for one poll. Confirm the terminal shows `unreachable`. Restart the server and check for `cleared`. Verify that only aggregate data appeared. This tests the local terminal path. [Production alert delivery](https://github.com/paulbalaji/loom/issues/72) still needs a separate check.
+With a disposable archive and no external integrations, run `npm run loom -- tick` once and start the continuous monitor without `--cron`. Once it prints `ok`, stop the development server for one poll. Confirm the terminal shows `unreachable`. Restart the server, run a tick and check for `cleared`. Verify that only aggregate data appeared. This tests the local terminal path. [Production alert delivery](https://github.com/paulbalaji/loom/issues/72) still needs a separate check.
