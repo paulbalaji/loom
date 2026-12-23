@@ -105,6 +105,10 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.equal(history.turns[0].subject_confirmed, false);
   assert.equal(history.turns[1].subject, "Willow trip");
   assert.equal(history.turns[1].subject_confirmed, true);
+  const request = { thread, turnId: follow.id };
+  const evidence = await api("/threads/evidence", request);
+  assert.deepEqual(evidence.passages[0].citations, history.turns[1].citations);
+  assert.equal(evidence.passages[0].body, "Depart from Willow Wharf.");
   await service.crash();
   assert.ok(statSync(service.file + "-wal").size > 0);
 
@@ -140,6 +144,7 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.deepEqual(await recovered("/search", query), expected);
   assert.deepEqual(await recovered("/relationships/search", {}), links);
   assert.deepEqual(await recovered("/threads/history", { thread }), history);
+  assert.deepEqual(await recovered("/threads/evidence", request), evidence);
   const continued = await recovered("/threads/append", {
     thread,
     head: history.head,

@@ -13,7 +13,14 @@ const api = native
 
 async function run() {
   if (native) {
-    const questions = ["ask", "chat", "threads", "history", "forget-thread"];
+    const questions = [
+      "ask",
+      "chat",
+      "threads",
+      "history",
+      "evidence",
+      "forget-thread",
+    ];
     if (questions.includes(command)) {
       const { questionCommand } = await import("./native-ask.mjs");
       return questionCommand(api, args);

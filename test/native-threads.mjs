@@ -9,6 +9,8 @@ const thread = "travel";
 const history = (api, name = thread) =>
   api("/threads/history", { thread: name });
 const append = (api, turn, status) => api("/threads/append", turn, status);
+const evidence = (api, turnId, status) =>
+  api("/threads/evidence", { thread, turnId }, status);
 
 // Simulate the interval between retrieving passages and returning a model answer.
 async function draft(api, name = thread) {
@@ -37,10 +39,13 @@ test("only the owner can read, save or delete a thread", async (t) => {
   for (const path of [
     "/threads/list",
     "/threads/history",
+    "/threads/evidence",
     "/threads/append",
     "/threads/forget",
   ]) {
-    await api(path, { thread }, 401, reader);
+    const body =
+      path === "/threads/evidence" ? { thread, turnId: 1 } : { thread };
+    await api(path, body, 401, reader);
     const response = await fetch(api.url + path, {
       method: "POST",
       headers: {
@@ -49,17 +54,78 @@ test("only the owner can read, save or delete a thread", async (t) => {
         authorization: "Bearer " + manager,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ thread }),
+      body: JSON.stringify(body),
     });
     assert.equal(response.status, 401, path);
     await response.json();
   }
   for (const invalid of ["", " trip", "../trip", "a".repeat(65)]) {
     await api("/threads/history", { thread: invalid }, 400);
+    await api("/threads/evidence", { thread: invalid, turnId: 1 }, 400);
     await api("/threads/list", { after: invalid }, 400);
   }
   for (const beforeId of [0, -1, "2"])
     await api("/threads/history", { thread, beforeId }, 400);
+  for (const turnId of [
+    undefined,
+    null,
+    0,
+    -1,
+    1.5,
+    "1",
+    Number.MAX_SAFE_INTEGER + 1,
+  ])
+    await evidence(api, turnId, 400);
+  await evidence(api, Number.MAX_SAFE_INTEGER, 404);
+});
+
+test("turn evidence preserves input order and groups quotes by passage after restart", async (t) => {
+  const service = archive(t);
+  const api = await service.start();
+  const first = "Cedar trail.".padEnd(1200, ".");
+  const second = "Meet at Cedar Pier. Cedar Pier is open.";
+  const { id: source_id } = await api("/sources", {
+    ...note,
+    raw: first + second,
+  });
+  const { recorded_at } = await api("/sources/" + source_id);
+  const turn = await draft(api);
+  // The second passage ranks first. Both quotes refer to its ordinal.
+  assert.equal(turn.inputs.length, 2);
+  assert.ok(turn.inputs[0] > turn.inputs[1]);
+  turn.citations.push({ source_id, ordinal: 1, quote: "is open" });
+  const { id } = await append(api, turn);
+  await append(api, await draft(api, "work"));
+  const source = {
+    source_id,
+    recorded_at,
+    title: note.title,
+    kind: note.kind,
+    source_key: note.key,
+  };
+  const expected = {
+    thread,
+    id,
+    passages: [
+      {
+        ...source,
+        id: turn.inputs[0],
+        ordinal: 1,
+        body: first.slice(-100) + second,
+        citations: turn.citations,
+      },
+      { ...source, id: turn.inputs[1], ordinal: 0, body: first, citations: [] },
+    ],
+  };
+  assert.deepEqual(await evidence(api, id), expected);
+  await api("/threads/evidence", { thread: "work", turnId: id }, 404);
+  // Fresh search results must never replace a recorded turn's inputs.
+  await api("/sources", { kind: "note", key: "new", raw: "Cedar Pier." });
+  await service.crash();
+  const restarted = await service.start();
+  assert.deepEqual(await evidence(restarted, id), expected);
+  await restarted("/threads/forget", { thread, head: id });
+  await evidence(restarted, id, 404);
 });
 
 test("thread listings page by name even after removal of the cursor thread", async (t) => {
@@ -171,9 +237,10 @@ test("editing a source invalidates a pending draft and removes saved replies", a
     { ...first, citations: [{ ...first.citations[0], quote: "Lost Pier" }] },
     400,
   );
-  await append(api, first);
+  const { id } = await append(api, first);
   await api("/sources", { ...note, raw: "Meet at Cedar Grove." });
   assert.deepEqual((await history(api)).turns, []);
+  await evidence(api, id, 404);
   await append(api, first, 409);
 });
 
@@ -215,6 +282,24 @@ test("forgetting an uncited input removes its thread suffix and reimport cannot 
     (await history(api)).turns.map((turn) => turn.id),
     followups,
   );
+  assert.deepEqual(await evidence(api, head), {
+    thread,
+    id: head,
+    passages: [],
+  });
+  const { passages } = await evidence(api, saved.id);
+  assert.deepEqual(
+    passages.map((p) => p.id),
+    pending.inputs,
+  );
+  assert.deepEqual(
+    passages.find((p) => p.source_key === extra.key).citations,
+    [],
+  );
+  assert.deepEqual(
+    passages.find((p) => p.source_key === note.key).citations,
+    pending.citations,
+  );
   await api("/forget", { ...key, confirm: preview.confirm }, 409);
   const { turns, confirm } = await api("/forget", key);
   assert.equal(turns, 11);
@@ -225,6 +310,9 @@ test("forgetting an uncited input removes its thread suffix and reimport cannot 
   );
   assert.equal((await history(api, "work")).head, other.id);
   await api("/sources", extra);
+  await evidence(api, saved.id, 404);
+  await evidence(api, head, 404);
+  assert.equal((await evidence(api, id)).passages.length, 1);
   await append(api, pending, 409);
   await append(api, await draft(api));
 });
@@ -258,6 +346,13 @@ test("offline CLI chat saves only on request and forgetting needs confirmation",
   assert.equal(saved.head, result.id);
   assert.equal(saved.turns[0].model, null);
   assert.equal(saved.turns[0].answer, result.answer);
+  const details = cli("evidence", thread, String(saved.head));
+  assert.deepEqual(details, await evidence(api, saved.head));
+  assert.equal(details.passages[0].body, note.raw);
+  assert.deepEqual(details.passages[0].citations, result.citations);
+  assert.throws(() => cli("evidence", thread));
+  assert.throws(() => cli("evidence", thread, "0"));
+  assert.throws(() => cli("evidence", thread, String(saved.head), "extra"));
   assert.deepEqual(cli("threads").threads, [
     { thread, head: saved.head, total: 1 },
   ]);

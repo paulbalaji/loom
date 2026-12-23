@@ -101,6 +101,8 @@ test("invalid thread commands never read, write or send a prompt", async (t) => 
     ["ask", message, "{}", "extra"],
     ["threads", "gear", "extra"],
     ["history", "gear", "7", "extra"],
+    ["evidence", "gear"],
+    ["evidence", "gear", "7", "extra"],
     ["forget-thread", "gear"],
     ["forget-thread", "gear", "7", "extra"],
   ])
@@ -133,6 +135,7 @@ test("invalid thread commands never read, write or send a prompt", async (t) => 
     await assert.rejects(command("threads", thread));
     await assert.rejects(command("chat", thread, message));
     await assert.rejects(command("history", thread));
+    await assert.rejects(command("evidence", thread, "7"));
     await assert.rejects(command("forget-thread", thread, "7"));
   }
   for (const id of [
@@ -148,6 +151,7 @@ test("invalid thread commands never read, write or send a prompt", async (t) => 
     "--confirm",
   ]) {
     await assert.rejects(command("history", "gear", id));
+    await assert.rejects(command("evidence", "gear", id));
     await assert.rejects(command("forget-thread", "gear", id));
   }
   assert.deepEqual(events, []);
@@ -519,11 +523,13 @@ test("threads and history forward one page at a time and preserve totals and cur
   const recent = await questionCommand(api, ["history", thread]);
   assert.deepEqual(recent, history);
   await questionCommand(api, ["history", thread, String(recent.next)]);
+  await questionCommand(api, ["evidence", thread, String(recent.turns[0].id)]);
   assert.deepEqual(requests, [
     ["/threads/list", {}],
     ["/threads/list", { after: thread }],
     ["/threads/history", { thread }],
     ["/threads/history", { thread, beforeId: 8 }],
+    ["/threads/evidence", { thread, turnId: 8 }],
   ]);
 });
 

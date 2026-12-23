@@ -58,6 +58,10 @@ export async function questionCommand(api, [command, ...args]) {
       args.length ? { thread, beforeId: turnId(args[0]) } : { thread },
     );
   }
+  if (command === "evidence") {
+    if (args.length !== 1) throw new Error("Expected evidence THREAD TURN_ID");
+    return api("/threads/evidence", { thread, turnId: turnId(args[0]) });
+  }
   if (command === "forget-thread") {
     if (args.length !== 1)
       throw new Error("Expected forget-thread THREAD HEAD");

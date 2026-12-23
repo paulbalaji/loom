@@ -228,6 +228,7 @@ pub const Api = struct {
         if (eq(path, "/search")) return search(self.db, alloc, try records.parse(Search, alloc, body));
         if (eq(path, "/threads/list")) return threads.list(self.db, alloc, body);
         if (eq(path, "/threads/history")) return threads.history(self.db, alloc, body);
+        if (eq(path, "/threads/evidence")) return threads.evidence(self.db, alloc, body);
         if (eq(path, "/threads/append")) return threads.append(self.db, alloc, body);
         if (eq(path, "/threads/forget")) return threads.forget(self.db, alloc, body);
         if (eq(path, "/identity")) return identity(self.db, alloc, body);

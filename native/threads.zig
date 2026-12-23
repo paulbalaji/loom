@@ -47,6 +47,29 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
     , &.{ request.thread, try alloc.print("{d}", .{request.beforeId orelse std.math.maxInt(i64)}) }) orelse error.Sqlite;
 }
 
+// Read the original ranked inputs in one snapshot. Uncited passages may
+// have influenced the answer, and a fresh search can rank them differently.
+pub fn evidence(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const request = try records.parse(struct { thread: Text, turnId: u64 }, alloc, body);
+    try validateThread(request.thread);
+    if (request.turnId == 0 or request.turnId > 9007199254740991) return error.InvalidInput;
+    return try db.query(alloc,
+        \\WITH inputs AS (
+        \\ SELECT p.id,p.source_id,p.ordinal,p.title,p.body,s.kind,s.source_key,s.recorded_at
+        \\ FROM turn_inputs i JOIN passages p ON p.id=i.passage_id JOIN sources s ON s.id=p.source_id
+        \\ WHERE i.turn_id=?2 ORDER BY i.position
+        \\)
+        \\SELECT json_object('thread',t.thread,'id',t.id,'passages',json((
+        \\ SELECT json_group_array(json_object(
+        \\  'id',p.id,'source_id',p.source_id,'ordinal',p.ordinal,'title',p.title,'body',p.body,
+        \\  'kind',p.kind,'source_key',p.source_key,'recorded_at',p.recorded_at,
+        \\  'citations',json((SELECT json_group_array(json(c.value)) FROM json_each(t.citations) c
+        \\    WHERE json_extract(c.value,'$.source_id')=p.source_id AND json_extract(c.value,'$.ordinal')=p.ordinal))))
+        \\ FROM inputs p)))
+        \\FROM turns t WHERE t.thread=?1 AND t.id=?2
+    , &.{ request.thread, try alloc.print("{d}", .{request.turnId}) }) orelse error.NotFound;
+}
+
 // Called under BEGIN IMMEDIATE. AUTOINCREMENT keeps a replacement history
 // distinguishable even if the thread was erased and recreated under the same name.
 fn checkHead(db: *Archive, alloc: Allocator, thread: Text, head: u64) !void {
