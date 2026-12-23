@@ -1,6 +1,6 @@
 # Local hybrid search comparison
 
-Keep the Zig path as an opt-in prototype. At 4,096 passages it had a 1.24× p95 speedup over the same SQLite backend using TypeScript callbacks. The median speedup was only 1.03×. The larger gain came from executing the full search in local SQLite. The [next decision](https://github.com/paulbalaji/loom/issues/22) depends on keeping results current across writes and erasures without a second stale archive.
+Keep the Zig path as an opt-in prototype. At 4,096 passages it had a 1.24× p95 speedup over the same SQLite backend using TypeScript callbacks. The median speedup was only 1.03×. The larger gain came from executing the full search in local SQLite. The [follow-up experiment](archive-updates.md) tests concurrent writes, erasure and recovery up to 16,384 passages.
 
 ## Results
 
@@ -41,7 +41,7 @@ The demo builds a temporary 128-passage archive and prints a cited result about 
 
 The [fixture](../test/search-fixture.mjs) creates sample records through the Worker, supersedes one source, forgets another and leaves one embedding on a different model. The [snapshot writer](../test/search-snapshot.mjs) preserves IDs, aliases, source versions, passage ordinals and original envelopes, rebuilding FTS through the normal migrations. It verifies original digests and checks SQLite integrity before search. Packed vectors are stored as little-endian Float64 BLOBs. These commands never open the owner's archive.
 
-The backends share [search rules](../src/search-plan.ts). SQLite computes both rankings, fuses up to 50 candidates per channel and reapplies visibility before loading text in a single statement. Search uses the database view as of the beginning of that statement. A subsequent request sees committed deletions in that same SQLite file. A separate snapshot cannot learn about later changes to D1. This is why the demo accepts no personal archive path.
+The backends share [search rules](../src/search-plan.ts). SQLite computes both rankings, fuses up to 50 candidates per channel and reapplies visibility before loading text in a single statement. The reader now discards the result and retries if the main archive changes before its final version check. The original HTTP measurements predate that change. A separate snapshot cannot learn about later changes to D1. This is why the demo accepts no personal archive path.
 
 The [parity tests](../test/search-parity.mjs) check hand-labelled matches, aliases, historical versions, interval boundaries, chat suppression, unanswerable queries, stale models, deletion, missing or damaged originals and lexical fallback. Original envelopes are checked separately from timed search.
 

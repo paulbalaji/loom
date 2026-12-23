@@ -60,7 +60,7 @@ With [Zig and SQLite headers](docs/native.md#reproduce) installed, run a read-on
 npm run demo:search -- '{"q":"cycling","entity":"Ada"}'
 ```
 
-Zig scores embeddings and combines the text and vector rankings. SQLite applies filters and loads the matching passages. The demo verifies the original behind each citation, prints the hits and removes its temporary archive. Its synthetic vectors exercise ranking behavior. Use the [full search benchmark](docs/search-backends.md) to compare it with the Worker.
+Zig scores embeddings and combines the text and vector rankings. SQLite applies filters and loads the matching passages. The demo verifies the original behind each citation, prints the hits and removes its temporary archive. Its synthetic vectors exercise ranking behavior. Use the [full search benchmark](docs/search-backends.md) to compare it with the Worker. The [archive update experiment](docs/archive-updates.md) compares three vector layouts and tests what happens when a note changes or disappears during search.
 
 ## Review claims
 

@@ -1,0 +1,230 @@
+[
+  {
+    "count": 8192,
+    "dimensions": 768,
+    "mode": "inline",
+    "trials": [
+      {
+        "indexMs": 224.882,
+        "bytes": 73355264,
+        "peakKiB": 110336
+      },
+      {
+        "indexMs": 202.046,
+        "bytes": 73355264,
+        "peakKiB": 111648
+      },
+      {
+        "indexMs": 234.623,
+        "bytes": 73355264,
+        "peakKiB": 111824
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 19.812,
+      "p95ms": 25.674
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 22.618,
+      "p95ms": 27.831
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 6.948,
+      "p95ms": 16.917
+    },
+    "digest": "407c597497e1260083971807bf99c6d913d1595e2cf8ba29ca55fd55b61d1c92"
+  },
+  {
+    "count": 8192,
+    "dimensions": 768,
+    "mode": "table",
+    "trials": [
+      {
+        "indexMs": 238.45,
+        "bytes": 74518528,
+        "peakKiB": 110864
+      },
+      {
+        "indexMs": 263.405,
+        "bytes": 74518528,
+        "peakKiB": 110800
+      },
+      {
+        "indexMs": 252.88,
+        "bytes": 74518528,
+        "peakKiB": 110896
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 14.889,
+      "p95ms": 21.912
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 19.717,
+      "p95ms": 22.366
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 3.64,
+      "p95ms": 11.738
+    },
+    "digest": "407c597497e1260083971807bf99c6d913d1595e2cf8ba29ca55fd55b61d1c92"
+  },
+  {
+    "count": 8192,
+    "dimensions": 768,
+    "mode": "sidecar",
+    "trials": [
+      {
+        "indexMs": 300.361,
+        "bytes": 74559488,
+        "peakKiB": 118112
+      },
+      {
+        "indexMs": 292.809,
+        "bytes": 74559488,
+        "peakKiB": 118928
+      },
+      {
+        "indexMs": 295.627,
+        "bytes": 74559488,
+        "peakKiB": 118064
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 14.933,
+      "p95ms": 22.289
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 19.786,
+      "p95ms": 23.766
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 3.933,
+      "p95ms": 13.112
+    },
+    "digest": "407c597497e1260083971807bf99c6d913d1595e2cf8ba29ca55fd55b61d1c92"
+  },
+  {
+    "count": 16384,
+    "dimensions": 768,
+    "mode": "inline",
+    "trials": [
+      {
+        "indexMs": 498.144,
+        "bytes": 146554880,
+        "peakKiB": 111184
+      },
+      {
+        "indexMs": 523.255,
+        "bytes": 146554880,
+        "peakKiB": 114752
+      },
+      {
+        "indexMs": 486.668,
+        "bytes": 146554880,
+        "peakKiB": 110720
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 42.137,
+      "p95ms": 67.57
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 52.112,
+      "p95ms": 72.496
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 14.651,
+      "p95ms": 38.161
+    },
+    "digest": "4e24125e7375889c0f957bca9330de23c50fe8d7c318b579fd21e598faac99c5"
+  },
+  {
+    "count": 16384,
+    "dimensions": 768,
+    "mode": "table",
+    "trials": [
+      {
+        "indexMs": 586.663,
+        "bytes": 148914176,
+        "peakKiB": 111536
+      },
+      {
+        "indexMs": 656.472,
+        "bytes": 148914176,
+        "peakKiB": 111600
+      },
+      {
+        "indexMs": 574.216,
+        "bytes": 148914176,
+        "peakKiB": 111152
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 38.743,
+      "p95ms": 58.77
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 47.748,
+      "p95ms": 61.162
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 8.607,
+      "p95ms": 30.639
+    },
+    "digest": "4e24125e7375889c0f957bca9330de23c50fe8d7c318b579fd21e598faac99c5"
+  },
+  {
+    "count": 16384,
+    "dimensions": 768,
+    "mode": "sidecar",
+    "trials": [
+      {
+        "indexMs": 674.092,
+        "bytes": 148955136,
+        "peakKiB": 118912
+      },
+      {
+        "indexMs": 831.479,
+        "bytes": 148955136,
+        "peakKiB": 119264
+      },
+      {
+        "indexMs": 647.523,
+        "bytes": 148955136,
+        "peakKiB": 127456
+      }
+    ],
+    "mixed": {
+      "queries": 144,
+      "p50ms": 39.705,
+      "p95ms": 60.019
+    },
+    "full": {
+      "queries": 72,
+      "p50ms": 49.187,
+      "p95ms": 69.211
+    },
+    "selective": {
+      "queries": 72,
+      "p50ms": 9.195,
+      "p95ms": 36.544
+    },
+    "digest": "4e24125e7375889c0f957bca9330de23c50fe8d7c318b579fd21e598faac99c5"
+  }
+]
