@@ -63,7 +63,7 @@ export async function converse(
     ).toISOString();
     statements.push(
       env.DB.prepare(
-        "INSERT INTO replies VALUES(?,?,?,?,'pending') ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO replies(id,recipient,body,expires,state) VALUES(?,?,?,?,'pending') ON CONFLICT(id) DO NOTHING",
       ).bind(id, incoming.recipient, body.slice(0, 4000), expires),
     );
   }

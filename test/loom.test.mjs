@@ -257,6 +257,7 @@ async function deliver(id, from = wa.WA_OWNER, key = wa.WA_APP_SECRET) {
 test("WhatsApp verifies owner, deduplicates and atomically claims approved replies", async () => {
   await configure(wa);
   requests.length = 0;
+  await add({ ...note, raw: "Meet at Willow Wharf." });
   assert.equal(await deliver("a", wa.WA_OWNER, "invalid"), 403);
   assert.equal(await deliver("a", "222222"), 200);
   assert.deepEqual((await api("/inbox")).replies, []);
@@ -264,8 +265,20 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   assert.equal(await deliver("a"), 200);
   const drafts = (await api("/inbox")).replies;
   assert.equal(drafts.length, 1);
-  const { id } = drafts[0];
-  await api("/approve", { id }, 401, reader);
+  const oldId = drafts[0].id;
+  await api("/approve", { id: oldId }, 401, reader);
+  // The same signed inbound message can return after a source was forgotten.
+  const target = { kind: "note", key: note.key };
+  const { confirm } = await api("/forget", target);
+  await api("/forget", { ...target, confirm });
+  assert.deepEqual((await api("/inbox")).replies, []);
+  await add({ ...note, raw: "Willow moved to West Pier." });
+  assert.equal(await deliver("a"), 200);
+  const [replacement] = (await api("/inbox")).replies;
+  const { id } = replacement;
+  assert.notEqual(id, oldId);
+  assert.notEqual(replacement.body, drafts[0].body);
+  await api("/approve", { id: oldId }, 409);
   assert.deepEqual(requests, []);
   const responses = await Promise.all(
     [1, 2].map(() =>
@@ -282,7 +295,7 @@ test("WhatsApp verifies owner, deduplicates and atomically claims approved repli
   assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.to, wa.WA_OWNER);
-  assert.equal(requests[0].body.text.body, drafts[0].body);
+  assert.equal(requests[0].body.text.body, replacement.body);
   assert.equal(await deliver("b"), 200);
   const [failed] = (await api("/inbox")).replies;
   offline = true;

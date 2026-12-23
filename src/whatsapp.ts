@@ -119,7 +119,7 @@ export async function approve(env: Env, id: string) {
   }
   // A concurrent approval cannot claim the same draft. Never retry an ambiguous delivery automatically.
   const draft = await env.DB.prepare(
-    "UPDATE replies SET state='sending' WHERE id=? AND recipient=? AND state='pending' AND expires>? RETURNING body",
+    "UPDATE replies SET state='sending' WHERE approval_id=? AND recipient=? AND state='pending' AND expires>? RETURNING body",
   )
     .bind(id, env.WA_OWNER, now())
     .first<{ body: string }>();
@@ -152,7 +152,9 @@ export async function approve(env: Env, id: string) {
   } catch {
     /* Persist uncertainty for manual reconciliation. */
   }
-  await env.DB.prepare("UPDATE replies SET state=? WHERE id=?")
+  await env.DB.prepare(
+    "UPDATE replies SET state=? WHERE approval_id=? AND state='sending'",
+  )
     .bind(state, id)
     .run();
   return { state };

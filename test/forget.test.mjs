@@ -22,7 +22,7 @@ test("forget requires owner confirmation of current versions and affected turns"
   await api("/forget", { ...source, confirm: revised.confirm }, 409);
   await db
     .prepare(
-      "INSERT INTO replies VALUES(?, 'owner', 'New observatory', '2099-01-01', 'pending')",
+      "INSERT INTO replies(id,recipient,body,expires,state) VALUES(?, 'owner', 'New observatory', '2099-01-01', 'pending')",
     )
     .bind(answer.id)
     .run();

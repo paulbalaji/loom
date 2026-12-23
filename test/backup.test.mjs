@@ -75,7 +75,7 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     });
     await store.db
       .prepare(
-        "INSERT INTO replies VALUES (?, '111', 'Draft', '2099-01-01', 'pending')",
+        "INSERT INTO replies(id,recipient,body,expires,state) VALUES (?, '111', 'Draft', '2099-01-01', 'pending')",
       )
       .bind(chat.id)
       .run();

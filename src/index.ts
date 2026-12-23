@@ -78,7 +78,7 @@ async function route(req: Request, env: Env) {
           "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
         ),
         env.DB.prepare(
-          "SELECT * FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
+          "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
         ).bind(now()),
       ]);
       return json({ reminders: reminders!.results, replies: replies!.results });
