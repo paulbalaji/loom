@@ -1,4 +1,5 @@
 const std = @import("std");
+const whatsapp = @import("whatsapp.zig");
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
 const whitespace = " \t\r\n";
@@ -74,7 +75,7 @@ pub fn label(value: Text) !Text {
 }
 
 pub fn kind(value: Text) !void {
-    for ([_]Text{ "note", "document", "silvergrain" }) |name| {
+    for ([_]Text{ "note", "document", "silvergrain", "whatsapp" }) |name| {
         if (std.mem.eql(u8, value, name)) return;
     }
     return error.InvalidInput;
@@ -114,6 +115,8 @@ pub const Source = struct {
     at: ?Text = null,
     until: ?Text = null,
     entities: []const Text = &.{},
+    dateOrder: ?Text = null,
+    offset: ?Text = null,
 
     pub fn fromJson(alloc: Allocator, body: Text) !Source {
         return validated(try parse(Source, alloc, body), alloc);
@@ -129,6 +132,9 @@ pub const Source = struct {
         if (std.mem.trim(u8, s.raw, whitespace).len == 0 or std.mem.findScalar(u8, s.raw, 0) != null) return error.InvalidInput;
         if (s.entities.len > 32) return error.InvalidInput;
         for (s.entities) |name| _ = try label(name);
+        if (std.mem.eql(u8, s.kind, "whatsapp")) {
+            if (s.dateOrder == null or s.offset == null or s.at != null or s.until != null) return error.InvalidInput;
+        } else if (s.dateOrder != null or s.offset != null) return error.InvalidInput;
         if (s.at) |at| s.at = try instant(alloc, at);
         if (s.until) |until| {
             s.until = try instant(alloc, until);
@@ -137,8 +143,33 @@ pub const Source = struct {
         return s;
     }
 
+    const Passage = struct { title: Text, body: Text, starts: ?Text, ends: ?Text, entities: []const Text };
+
+    fn appendChunks(writer: *std.json.Stringify, count: *usize, row: Passage) !void {
+        var start: usize = 0;
+        while (true) {
+            if (count.* >= 2000) return error.TooLarge;
+            // Match the Worker's 1,200 code points and 100-code-point overlap.
+            var end = start;
+            var next = start;
+            for (0..1200) |i| {
+                if (end == row.body.len) break;
+                end += try std.unicode.utf8ByteSequenceLength(row.body[end]);
+                if (i == 1099) next = end;
+            }
+            var passage = row;
+            passage.body = row.body[start..end];
+            try writer.write(passage);
+            // Shared titles and entities repeat on each message. Bound the
+            // expanded JSON as we go, reserving space for the closing bracket.
+            if (writer.writer.buffered().len >= 1_500_000) return error.TooLarge;
+            count.* += 1;
+            if (end == row.body.len) break;
+            start = next;
+        }
+    }
+
     pub fn passages(s: Source, alloc: Allocator) !struct { bytes: Text, count: usize } {
-        const Passage = struct { title: Text, body: Text, starts: ?Text, ends: ?Text, entities: []const Text };
         var entities: std.ArrayList(Text) = .empty;
         for (s.entities) |name| {
             const normalized = try std.ascii.allocLowerString(alloc, try label(name));
@@ -146,30 +177,44 @@ pub const Source = struct {
                 if (std.mem.eql(u8, existing, normalized)) break;
             } else try entities.append(alloc, normalized);
         }
-        var chunks: std.ArrayList(Passage) = .empty;
-        var start: usize = 0;
-        while (start < s.raw.len) {
-            // Match the Worker's 1,200 code points and 100-code-point overlap.
-            var end = start;
-            var next = start;
-            for (0..1200) |i| {
-                if (end == s.raw.len) break;
-                end += try std.unicode.utf8ByteSequenceLength(s.raw[end]);
-                if (i == 1099) next = end;
+        var out: std.Io.Writer.Allocating = .init(alloc);
+        var writer: std.json.Stringify = .{ .writer = &out.writer, .options = .{ .emit_null_optional_fields = false } };
+        var count: usize = 0;
+        try writer.beginArray();
+        const title = s.title orelse s.key;
+        if (std.mem.eql(u8, s.kind, "whatsapp")) {
+            const messages = try whatsapp.parse(alloc, s.raw, s.dateOrder.?, s.offset.?);
+            if (messages.len == 0) return error.InvalidInput;
+            for (messages) |message| {
+                var names: []const Text = entities.items;
+                if (message.sender) |sender| {
+                    const name = try std.ascii.allocLowerString(alloc, try label(sender));
+                    var merged: std.ArrayList(Text) = .empty;
+                    try merged.append(alloc, name);
+                    for (entities.items) |other| {
+                        if (!std.mem.eql(u8, name, other)) try merged.append(alloc, other);
+                    }
+                    names = merged.items;
+                }
+                try appendChunks(&writer, &count, .{
+                    .title = title,
+                    .body = message.body,
+                    .starts = message.starts,
+                    .ends = null,
+                    .entities = names,
+                });
             }
-            try chunks.append(alloc, .{
-                .title = s.title orelse s.key,
-                .body = s.raw[start..end],
-                .entities = entities.items,
+        } else {
+            try appendChunks(&writer, &count, .{
+                .title = title,
+                .body = s.raw,
                 .starts = s.at,
                 .ends = s.until,
+                .entities = entities.items,
             });
-            if (end == s.raw.len) break;
-            start = next;
         }
-        const encoded = try json(alloc, chunks.items);
-        if (encoded.len > 1_500_000) return error.TooLarge;
-        return .{ .bytes = encoded, .count = chunks.items.len };
+        try writer.endArray();
+        return .{ .bytes = out.written(), .count = count };
     }
 };
 

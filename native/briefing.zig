@@ -37,15 +37,18 @@ pub fn due(db: *Archive, alloc: std.mem.Allocator, body: []const u8) ![]const u8
 }
 
 fn render(db: *Archive, alloc: std.mem.Allocator, from: []const u8, until: []const u8) ![]const u8 {
-    // Native chunks share their source's time span. Fetch one extra source to
-    // report overflow without counting the entire window or exposing its text.
+    // An export can span days. Cite the first matching passage of each
+    // source in this window, including messages after the first day.
     return try db.query(alloc,
-        \\WITH upcoming AS (
-        \\ SELECT p.id,p.source_id,p.ordinal,p.title,p.body,p.starts,p.ends,s.kind,s.source_key
+        \\WITH matches AS (
+        \\ SELECT p.id,p.starts,row_number() OVER (PARTITION BY p.source_id ORDER BY p.starts,p.ordinal) AS position
         \\ FROM passages p JOIN sources s ON s.id=p.source_id
-        \\ WHERE p.ordinal=0 AND s.superseded_at IS NULL
+        \\ WHERE (p.ordinal=0 OR s.kind='whatsapp') AND s.superseded_at IS NULL
         \\ AND p.starts<?2 AND (p.starts>=?1 OR p.ends>?1)
-        \\ ORDER BY p.starts,p.id LIMIT 21
+        \\), upcoming AS (
+        \\ SELECT p.id,p.source_id,p.ordinal,p.title,p.body,p.starts,p.ends,s.kind,s.source_key
+        \\ FROM (SELECT id FROM matches WHERE position=1 ORDER BY starts,id LIMIT 21) m
+        \\ JOIN passages p ON p.id=m.id JOIN sources s ON s.id=p.source_id
         \\)
         \\SELECT json_object('items',json_group_array(json_object(
         \\ 'source_id',source_id,'ordinal',ordinal,'title',title,'body',body,

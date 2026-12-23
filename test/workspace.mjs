@@ -110,6 +110,24 @@ for (const engine of [chromium, webkit]) {
         () => document.querySelectorAll("#results li").length === 1,
       );
       assert.equal(await page.locator("#results code").textContent(), id);
+      const chat = await api("/sources", {
+        kind: "whatsapp",
+        key: "plans",
+        raw: "[14/02/25, 13:00] Ada: Cedar Pier\n[14/02/25, 13:05] Lee: Which entrance?",
+        dateOrder: "DMY",
+        offset: "+01:00",
+      });
+      await page.locator("#kind").selectOption("whatsapp");
+      await page.locator("#submit").click();
+      await page
+        .locator("#results .excerpt")
+        .filter({ hasText: "Ada: Cedar Pier" })
+        .waitFor();
+      assert.equal(await page.locator("#results code").textContent(), chat.id);
+      assert.equal(
+        await page.locator("#results .starts").textContent(),
+        "2025-02-14T12:00:00.000Z",
+      );
       await lock(page);
     },
   );

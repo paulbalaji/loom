@@ -97,6 +97,21 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
   assert.equal(cli("source", id).original.key, "locker");
   assert.equal(cli("search", "telescope").hits[0].source_id, id);
   const input = join(dir, "request.json");
+  const exportPath = join(dir, "chat.txt");
+  const exportText =
+    "\uFEFF[28/03/26, 10:00] Ada: Bring the tripod.\r\nSee you soon.\r\n";
+  writeFileSync(exportPath, exportText);
+  const chat = cli(
+    "import",
+    "whatsapp",
+    exportPath,
+    '{"dateOrder":"DMY","offset":"+00:00"}',
+  );
+  assert.equal(cli("source", chat.id).original.raw, exportText);
+  assert.equal(
+    cli("search", "tripod", '{"kind":"whatsapp"}').hits[0].source_id,
+    chat.id,
+  );
   const send = (operation, data) => {
     writeFileSync(input, JSON.stringify(data));
     return cli(operation, input);

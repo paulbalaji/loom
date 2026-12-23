@@ -33,6 +33,22 @@ Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{
 
 To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set or relationship review invalidates the preview. Erasure removes originals, versions, passages, cited relationships and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
 
+## Import a WhatsApp text export
+
+Save a synthetic UTF-8 export under `private/`. This example imports a British summer date with a fixed offset and searches by sender and UTC time.
+
+```sh
+printf '%s\n' '[03/07/26, 13:10] Ada: Bring the telescope' '[03/07/26, 13:11] Lee: See you there' > private/sky-demo.txt
+npm run loom:native -- import whatsapp private/sky-demo.txt '{"key":"sky-demo","dateOrder":"DMY","offset":"+01:00"}'
+npm run loom:native -- search telescope '{"kind":"whatsapp","entity":"Ada","from":"2026-07-03T12:00:00Z","until":"2026-07-03T13:00:00Z"}'
+```
+
+Use `DMY` or `MDY` and the numeric offset that applied when the messages were written. Split an export at offset changes and give each part a distinct key. The parser accepts slash or dot dates, optional brackets, 12 or 24 hour clocks and multiline messages. Two-digit years mean 2000 through 2099. A line starting with a supported message header begins a new message even inside pasted text. Check the original before relying on an inferred sender.
+
+The original retains the export text, line endings and date settings. Derived passages carry UTC message times, sender labels and any supplied entities. Long messages produce overlapping passages with separate ordinals. A daily briefing cites the first matching message per export. Reusing a key replaces the whole visible export. Confirmed erasure covers the entire export history.
+
+The limits are 500,000 UTF-8 bytes of raw text, 2,000 passages and 1,500,000 bytes of derived JSON per import. Split larger files at message boundaries. Media files are excluded. This workflow is offline and requires no WhatsApp account connection.
+
 ## Review relationships
 
 Use the owner CLI to link two people, organizations or events. Give each participant a stable, case-sensitive ID such as `person:ada-reed`, `organization:studio` or `event:spring-meetup`. Use letters, digits, dots, underscores and hyphens after the prefix. Two people named Ada can have different IDs. Passage search aliases never merge these IDs.
@@ -187,7 +203,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 
 | Route | Behavior |
 | --- | --- |
-| POST `/sources` | Accepts `kind` (note, document or silvergrain), `key`, `raw` and optional `title`, `entities`, `at`, `until`. Returns a version ID, insertion flag and passage count. |
+| POST `/sources` | Accepts `kind` (note, document, silvergrain or whatsapp), `key`, `raw` and optional `title`, `entities`. WhatsApp requires `dateOrder` and `offset`. Other sources accept optional `at` and `until`. Returns a version ID, insertion flag and passage count. |
 | GET `/sources/{id}` | Checks the stored envelope digest and returns the original and its recorded validity interval. |
 | POST `/activity` | Accepts `{}` and lists up to 30 recent source versions. |
 | POST `/original` | Accepts `id` and returns the same verified record as GET `/sources/{id}`. |
@@ -199,7 +215,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
 | POST `/relationships`, `/relationships/review` | Propose a cited link or review its latest revision. See [Review relationships](#review-relationships). |
 | POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). |
-| POST `/briefing` | Requires `from` and `until`. Returns the first passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
+| POST `/briefing` | Requires `from` and `until`. Returns the first matching passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |
 

@@ -45,5 +45,6 @@ pub fn main(init: std.process.Init) !void {
 
 test {
     _ = @import("records.zig");
+    _ = @import("whatsapp.zig");
     _ = @import("archive.zig");
 }

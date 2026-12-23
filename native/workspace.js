@@ -121,6 +121,7 @@ function row(hit) {
     set(".excerpt", hit.body);
     set("code", hit.source_id);
     set(".ordinal", hit.ordinal);
+    set(".starts", hit.starts);
     set(".recorded", hit.recorded_at);
     set(".entities", hit.entities.join(", ") || "None");
   }
@@ -203,7 +204,7 @@ function browse(recent = false, message = "") {
           ? count + (q ? " · Ranked by relevance" : " · Newest first") + scope
           : q || entity || kind || day
             ? "No matches. Try fewer keywords or reset the filters." + scope
-            : "No passages yet. Imported notes and documents will appear here.");
+            : "No passages yet. Imported notes, documents and chats will appear here.");
     },
     (code) => {
       const error =
