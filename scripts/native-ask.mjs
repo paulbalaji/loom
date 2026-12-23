@@ -3,7 +3,7 @@ import { z } from "zod";
 import { answer } from "../src/models.ts";
 import { chatInput } from "../src/types.ts";
 import { queryEmbedding } from "./native-embeddings.mjs";
-import { isBareReference, resolveSubject } from "./native-reference.mjs";
+import { resolveCandidates, validSubject } from "./native-reference.mjs";
 
 const localModel = z
   .string()
@@ -14,7 +14,12 @@ const localModel = z
 const settings = z.strictObject({
   chatModel: localModel.optional(),
   embedModel: localModel.optional(),
-  followUp: z.literal(true).optional(),
+  followUp: z
+    .union([
+      z.literal(true),
+      z.strictObject({ head: z.int().positive(), subject: z.string().min(1) }),
+    ])
+    .optional(),
 });
 
 function threadName(name) {
@@ -74,7 +79,7 @@ async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
     throw new Error(
-      "Expected optional local chatModel, embedModel and followUp flag set to true",
+      "Expected optional local chatModel, embedModel and followUp (true or a subject and head)",
     );
   const { chatModel, embedModel, followUp } = parsed.data;
   if (followUp && (!thread || !chatModel))
@@ -92,9 +97,10 @@ async function question(api, message, options, thread) {
     );
   const prior = thread ? await api("/threads/history", { thread }) : null;
   let subject;
-  if (followUp) {
+  if (followUp === true) {
+    let choices;
     try {
-      subject = await resolveSubject(
+      choices = await resolveCandidates(
         chatModel,
         prior.turns.at(-1)?.question,
         q,
@@ -102,8 +108,23 @@ async function question(api, message, options, thread) {
     } catch {
       throw new Error("Local chat model unavailable");
     }
-    if (!subject || isBareReference(subject))
-      throw new Error("Repeat the subject in your question and omit followUp");
+    if (choices.length !== 1)
+      return {
+        status: "clarification",
+        thread,
+        head: prior.head,
+        question: choices.length
+          ? "Which subject do you mean?"
+          : "Could you repeat the question with the subject named, without followUp?",
+        choices,
+      };
+    subject = choices[0];
+  } else if (followUp) {
+    if (followUp.head !== prior.head)
+      throw new Error("The conversation changed. Ask again.");
+    if (!validSubject(prior.turns.at(-1)?.question, q, followUp.subject))
+      throw new Error("Choose an exact subject from the previous question.");
+    subject = followUp.subject;
   }
   const query = { q: subject ? subject + ": " + q : q, limit: 5 };
   if (embedModel) {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveSubject } from "../scripts/native-reference.mjs";
+import {
+  resolveCandidates,
+  resolveSubject,
+  validSubject,
+} from "../scripts/native-reference.mjs";
 
 const model = "local";
 const previous = "Where is Willow Hall?";
@@ -83,4 +87,97 @@ test("model transport failures surface to the caller", async (t) => {
     resolveSubject(model, previous, latest),
     /Model unavailable/,
   );
+});
+
+test("candidate selection sends just two questions and keeps all alternatives", async (t) => {
+  const { requests, replies } = fixture(t);
+  for (const [prior, subjects] of [
+    ["Did Willow Hall or Oak House reopen?", ["Willow Hall", "Oak House"]],
+    ["Did Kim inspect Willow Hall and leave?", ["Willow Hall"]],
+    ["Did Kim inspect Willow Hall?", []],
+  ]) {
+    replies.push(JSON.stringify({ subjects }));
+    assert.deepEqual(await resolveCandidates(model, prior, latest), subjects);
+    assert.deepEqual(requests.splice(0), [{ previous: prior, latest }]);
+  }
+});
+
+test("missing or unusable input never requests candidates", async (t) => {
+  const { requests } = fixture(t);
+  for (const args of [
+    [undefined, previous, latest],
+    [model, undefined, latest],
+    [model, previous, undefined],
+    [model, previous, "Which door is open?"],
+    [model, "   ", latest],
+    [model, "x".repeat(4001), latest],
+    [model, previous, latest + "é".repeat(2000)],
+    [model, previous + "\0", latest],
+  ])
+    assert.deepEqual(await resolveCandidates(...args), []);
+  assert.deepEqual(requests, []);
+});
+
+test("a malformed alternative invalidates the entire response", async (t) => {
+  const { replies } = fixture(t);
+  const prior = "Did Annette, Oren, OREN and Lakeview see it?";
+  const run = () => resolveCandidates(model, prior, "Where were they?");
+  for (const raw of [
+    "invalid",
+    "{}",
+    '{"subjects":["Oren"],"chosen":0}',
+    '{"subjects":"Oren"}',
+    Response.json({}),
+    ...[
+      "Oren",
+      "OREN",
+      "Ann",
+      "ette",
+      "Invented",
+      "it",
+      "it?",
+      " Oren",
+      "",
+      null,
+      1,
+      ["Lakeview"],
+    ].map((s) => JSON.stringify({ subjects: ["Oren", s] })),
+  ]) {
+    replies.push(raw);
+    assert.deepEqual(await run(), []);
+  }
+  replies.push(new Response(null, { status: 503 }));
+  await assert.rejects(run(), /Model unavailable/);
+});
+
+test("owner and model subject spans require whole words and fit the replay query", () => {
+  const check = (s) => validSubject("Is " + s + " open?", latest, s);
+  for (const s of ["Žofia", "Hall (A)", "X.Y", "山田", "é".repeat(64)])
+    assert.ok(check(s));
+  for (const s of [
+    "",
+    undefined,
+    "...",
+    "it",
+    "a\nb",
+    "a\u0085b",
+    "A\u202eb",
+    "A\ud800",
+    "é".repeat(65),
+  ])
+    assert.equal(check(s), false);
+  for (const [prior, s] of [
+    ["Will Willow open?", "Willowx"],
+    ["Renée", "Ren"],
+    ["E\u0301ric", "E"],
+    ["Jean-Paul", "Jean"],
+    ["Room12", "Room1"],
+    ["A_B", "B"],
+    ["Hall (A)", "Hall .A."],
+  ])
+    assert.equal(validSubject(prior, latest, s), false);
+  assert.ok(validSubject("Anne, then Ann?", latest, "Ann"));
+  const exact = latest.padEnd(4000 - Buffer.byteLength("Éva: "), "?");
+  assert.ok(validSubject("Éva?", exact, "Éva"));
+  assert.equal(validSubject("Éva?", exact + "?", "Éva"), false);
 });
