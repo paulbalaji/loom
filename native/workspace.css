@@ -108,7 +108,8 @@ button:disabled {
   opacity: 0.6;
 }
 #lock,
-#clear {
+#clear,
+.link {
   color: var(--ink);
   background: transparent;
 }
@@ -118,13 +119,19 @@ button:disabled {
   margin-left: 0.6rem;
   padding: 0.5rem 1.1rem;
 }
-#clear {
+#clear,
+.link {
   text-decoration: underline;
   text-underline-offset: 4px;
   padding-inline: 0.35rem;
 }
+.link {
+  padding-inline: 0;
+  font-size: 0.95rem;
+}
 #lock:hover,
 #clear:hover,
+.link:hover,
 summary:hover {
   color: var(--rust);
 }
@@ -196,9 +203,101 @@ em {
   width: min(100%, 56rem);
   margin: auto;
 }
-#heading {
+#workspace h1 {
   margin-block: clamp(1rem, 4svh, 3rem) clamp(1rem, 3svh, 2rem);
   font-size: clamp(2.25rem, min(6.4vw, 8svh), 4.4rem);
+}
+#views {
+  display: flex;
+  margin-top: 1.6rem;
+  gap: clamp(1rem, 4vw, 2rem);
+}
+#views button {
+  background: transparent;
+  border-radius: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding-inline: 0;
+}
+#views button[aria-pressed="true"],
+#views button:hover {
+  color: var(--rust);
+  border-color: currentColor;
+}
+.version-info,
+#results article > .key {
+  line-height: 1.5;
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-top: 0.5rem;
+}
+#results article > .key {
+  font-family: monospace;
+  margin-top: 0.2rem;
+}
+.inspect {
+  margin: 0.5rem 0 -0.7rem;
+}
+#inspector {
+  overflow-wrap: anywhere;
+  margin-top: 1rem;
+}
+#detail-status:not(:empty) {
+  margin-block: 1rem;
+  color: var(--rust);
+}
+#source-version {
+  margin-top: 1.6rem;
+}
+#workspace #source-title {
+  margin-top: 0.55rem;
+  font-size: clamp(2rem, 6vw, 3.8rem);
+  line-height: 1.08;
+}
+#forget {
+  color: var(--rust);
+  margin: 0.4rem 0 1rem;
+}
+#preview {
+  margin: 1rem 0 2rem;
+  padding: clamp(1rem, 3vw, 1.6rem);
+  border-left: 3px solid var(--rust);
+  background: #f8e8de;
+}
+#preview p {
+  margin-top: 0.6rem;
+  line-height: 1.5;
+}
+#preview .row {
+  flex-wrap: wrap;
+  margin-top: 1rem;
+}
+#cancel {
+  background: transparent;
+  color: var(--ink);
+  border-color: currentColor;
+}
+#confirm {
+  background: var(--rust);
+}
+#confirm:hover {
+  background: #862712;
+}
+#text-heading {
+  border-top: 1px solid var(--ink);
+  padding-top: 1.3rem;
+}
+#provider {
+  margin-top: 1rem;
+}
+#bytes {
+  display: block;
+  max-height: 15rem;
+  overflow: auto;
+  margin-top: 1rem;
+  background: #eeeee6;
+  padding: 0.9rem;
 }
 .filters {
   display: grid;
@@ -342,7 +441,7 @@ code {
     flex-direction: column;
     align-items: stretch;
   }
-  #heading {
+  #workspace h1 {
     font-size: 2rem;
   }
   .filters {
@@ -382,7 +481,7 @@ code {
   #notice:empty {
     display: none;
   }
-  #heading {
+  #workspace h1 {
     font-size: 2rem;
   }
   .filters {

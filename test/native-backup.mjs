@@ -58,6 +58,19 @@ test("restore recovers committed WAL history, citations and aliases without cred
     ...note,
     raw: "Depart from Willow Wharf.",
   });
+  const { id, revision } = await api("/relationships", {
+    source_id: current.id,
+    ordinal: 0,
+    subject_id: "person:ada",
+    subject: "Ada",
+    relation: "attends",
+    object_id: "event:trip",
+    object: "Trip",
+    valid_from: note.at,
+  });
+  await api("/relationships/review", { id, revision, action: "approve" });
+  const links = await api("/relationships/search", {});
+  assert.equal(links.relationships[0].source_id, current.id);
   const query = { q: "Willow", entity: "Ada" };
   const expected = await api("/search", query);
   assert.equal(expected.hits[0].source_id, current.id);
@@ -86,6 +99,7 @@ test("restore recovers committed WAL history, citations and aliases without cred
   run("restore", 1);
   const recovered = await service.start({ LOOM_DB: path });
   assert.deepEqual(await recovered("/search", query), expected);
+  assert.deepEqual(await recovered("/relationships/search", {}), links);
   const { hits } = await recovered("/search", { q: "Cedar", asOf });
   assert.equal(hits[0].source_id, previous.id);
   assert.equal(
@@ -95,7 +109,7 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.equal((await recovered("/sources", note)).inserted, false);
 });
 
-for (const version of [1, 2])
+for (const version of [1, 2, 3])
   test(`version ${version} snapshots reopen through the native schema upgrade`, async (t) => {
     const { service, restored, run } = fixture(t);
     const api = await service.start();
@@ -103,7 +117,11 @@ for (const version of [1, 2])
     await service.crash();
     const db = new DatabaseSync(service.file);
     try {
-      db.exec("DROP TABLE briefing_delivery; PRAGMA user_version=2");
+      db.exec(
+        "DROP INDEX recent_sources; DROP TABLE relationships; PRAGMA user_version=3",
+      );
+      if (version < 3)
+        db.exec("DROP TABLE briefing_delivery; PRAGMA user_version=2");
       if (version === 1)
         db.exec(
           "DROP TABLE embeddings; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; PRAGMA user_version=1",
@@ -117,6 +135,9 @@ for (const version of [1, 2])
       LOOM_DB: join(restored, "archive.sqlite"),
     });
     assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
+    assert.deepEqual(await recovered("/relationships/search", {}), {
+      relationships: [],
+    });
     await recovered("/embeddings", {
       source_id: id,
       ordinal: 0,

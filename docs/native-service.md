@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schema 1 or 2 to 3 in one transaction. Older binaries cannot open schema 3. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 3 to schema 4 in one transaction. Older binaries cannot open schema 4. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -31,7 +31,54 @@ Use `npm run loom:native -- source SOURCE_ID` with a hit's `source_id` to verify
 
 Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{"key":"sample"}'`. The default key is the filename. Choose distinct keys for files with the same name. Shell history can retain command arguments.
 
-To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set invalidates the preview. Erasure removes originals, versions, passages and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
+To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set or relationship review invalidates the preview. Erasure removes originals, versions, passages, cited relationships and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
+
+## Review relationships
+
+Use the owner CLI to link two people, organizations or events. Give each participant a stable, case-sensitive ID such as `person:ada-reed`, `organization:studio` or `event:spring-meetup`. Use letters, digits, dots, underscores and hyphens after the prefix. Two people named Ada can have different IDs. Passage search aliases never merge these IDs.
+
+Here is a complete example using a synthetic note and the JSON files expected by the CLI. Save the example files in a private directory. Run this command and copy its returned `id` into `proposal.json`.
+
+```sh
+npm run loom:native -- remember visit 'Ada Reed attended the spring meetup on 29 March 2026 from 10 to 11 UTC.'
+```
+
+```json
+{
+  "source_id": "REPLACE_WITH_NOTE_ID",
+  "ordinal": 0,
+  "subject_id": "person:ada-reed",
+  "subject": "Ada Reed",
+  "relation": "attended",
+  "object_id": "event:spring-meetup",
+  "object": "Spring meetup",
+  "valid_from": "2026-03-29T10:00:00Z",
+  "valid_until": "2026-03-29T11:00:00Z"
+}
+```
+
+```sh
+npm run loom:native -- relationship-propose proposal.json
+printf '%s\n' '{"status":"pending"}' > pending.json
+npm run loom:native -- relationships pending.json
+```
+
+Check the claim against the returned passage and source ID. To approve it, put the relationship ID and exact revision you reviewed in `decision.json`.
+
+```json
+{"id":"REPLACE_WITH_RELATIONSHIP_ID","revision":1,"action":"approve"}
+```
+
+```sh
+npm run loom:native -- relationship-review decision.json
+printf '%s\n' '{"entity":"person:ada-reed","at":"2026-03-29T10:30:00Z"}' > query.json
+npm run loom:native -- relationships query.json
+```
+
+- `at` filters when the relationship held. The start is inclusive and the optional end is exclusive. Omit `at` to include every validity period.
+- `asOf` selects the review and source versions known at that UTC instant. A superseded source stops supporting current links. Use a prior `recorded_at` to inspect earlier decisions.
+- Each decision appends a revision. Approve or reject a pending proposal, or revoke an approval. To correct a link, use `action: "correct"` with the latest ID and revision and all replacement fields from `subject_id` onward. A correction needs fresh approval. Revocation is final. To change evidence, propose a new link.
+- The default query returns approved links. Specify `status` to inspect pending, rejected or revoked links. A stale review returns HTTP 409. Read the latest decision before retrying.
 
 ## Daily briefing
 
@@ -126,24 +173,32 @@ The retry queue holds up to 1,000 items per binding. Overflow rolls back the ent
 
 ## Access
 
-The optional page accepts only `search.token`. Open that file privately and paste its contents into the local page. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
+Start with `npm run dev:native -- --workspace` for search-only access. To inspect or delete originals, stop the service and run `npm run dev:native -- --manage`. This also creates a private `manage.token` file in the archive directory. Restarting without `--manage` disables that credential.
+
+Open the printed loopback address and paste the contents of `search.token` or, in management mode, `manage.token`. Keep `owner.token` out of the browser. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
+
+**Activity** lists the 30 most recently recorded source versions, including earlier versions. Choose **View original** from activity or search. A deletion preview covers every version of that kind and key, even when viewing a historical result. Check the counts, any pending retry and any sync exclusion before confirming. Erasure also deletes all relationship revisions citing those versions. Backups are separate copies.
 
 For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its only tool is `search_memory`. Search access can reveal all indexed text through repeated queries, and an external agent may forward results to a model. For isolation, run the client under a separate account or sandbox with access only to a private copy of `search.token` in its own `LOOM_NATIVE_DIR`. A process with access to the server directory can read the database and owner token directly.
 
 ## HTTP contract
 
-Use a bearer token and JSON for POST bodies. Only search accepts the restricted token. The owner CLI uses `owner.token`.
+Use a bearer token and JSON for POST bodies. The search token only permits `/search`. Management requires the exact loopback origin and `X-Loom-Workspace: 1`. Its only routes are `/search`, `/activity`, `/original` and `/forget`. The owner CLI uses `owner.token`.
 
 | Route | Behavior |
 | --- | --- |
 | POST `/sources` | Accepts `kind` (note, document or silvergrain), `key`, `raw` and optional `title`, `entities`, `at`, `until`. Returns a version ID, insertion flag and passage count. |
 | GET `/sources/{id}` | Checks the stored envelope digest and returns the original and its recorded validity interval. |
+| POST `/activity` | Accepts `{}` and lists up to 30 recent source versions. |
+| POST `/original` | Accepts `id` and returns the same verified record as GET `/sources/{id}`. |
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
 | POST `/embeddings/pending` | Accepts a model name in `model`. Returns up to 16 passages missing an embedding for that model. |
 | POST `/embeddings` | Indexes a `source_id`, `ordinal`, `model` and `vector`. Use `embedding FILE` to supply the same JSON via the CLI. |
 | POST `/sync/state`, `/sync/deferred` | Read the checkpoint or queue for a binding. |
 | POST `/sync/page`, `/sync/retry` | Commit a normalized page or retry one queued item. |
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
+| POST `/relationships`, `/relationships/review` | Propose a cited link or review its latest revision. See [Review relationships](#review-relationships). |
+| POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). |
 | POST `/briefing` | Requires `from` and `until`. Returns the first passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
 | POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |

@@ -9,25 +9,39 @@ fn matches(token: []const u8, expected: []const u8) bool {
     return token.len == expected.len and std.crypto.timing_safe.compare(u8, token, expected, .little) == .eq;
 }
 
-fn authorized(request: *const Request, owner: []const u8, read_token: ?[]const u8, workspace: bool) bool {
-    var browser = false;
+const Access = enum { owner, search, manage };
+
+fn authorize(request: *const Request, service: *const Service) ?Access {
+    var origin = false;
+    var marked = false;
     var headers = request.iterateHeaders();
     var bearer: ?[]const u8 = null;
     while (headers.next()) |header| {
-        if (std.ascii.eqlIgnoreCase(header.name, "origin") or std.ascii.eqlIgnoreCase(header.name, "x-loom-workspace")) browser = true;
+        if (std.ascii.eqlIgnoreCase(header.name, "origin")) origin = true;
+        if (std.ascii.eqlIgnoreCase(header.name, "x-loom-workspace")) {
+            if (marked or !std.mem.eql(u8, header.value, "1")) return null;
+            marked = true;
+        }
         if (!std.ascii.eqlIgnoreCase(header.name, "authorization")) continue;
         const prefix = "Bearer ";
-        if (bearer != null or !std.mem.startsWith(u8, header.value, prefix)) return false;
+        if (bearer != null or !std.mem.startsWith(u8, header.value, prefix)) return null;
         bearer = header.value[prefix.len..];
     }
-    const token = bearer orelse return false;
-    if (browser and !workspace) return false;
-    if (!browser and matches(token, owner)) return true;
-    return request.head.method == .POST and std.mem.eql(u8, request.head.target, "/search") and
-        matches(token, read_token orelse return false);
+    const token = bearer orelse return null;
+    if ((origin or marked) and !service.workspace) return null;
+    if (!origin and !marked and matches(token, service.owner)) return .owner;
+    if (request.head.method != .POST) return null;
+    const path = request.head.target;
+    if (std.mem.eql(u8, path, "/search") and matches(token, service.reader orelse return null)) return .search;
+    // localRequest already verified the exact loopback origin.
+    if (!marked or !origin or !matches(token, service.manager orelse return null)) return null;
+    for ([_][]const u8{ "/search", "/activity", "/original", "/forget" }) |route| {
+        if (std.mem.eql(u8, path, route)) return .manage;
+    }
+    return null;
 }
 
-fn respond(request: *Request, status: http.Status, body: []const u8) !void {
+fn respond(request: *Request, status: http.Status, body: []const u8, manage: bool) !void {
     // Rejections before reading the body must not send a 100 Continue.
     request.head.expect = null;
     try request.respond(body, .{
@@ -36,6 +50,7 @@ fn respond(request: *Request, status: http.Status, body: []const u8) !void {
         .extra_headers = &.{
             .{ .name = "content-type", .value = "application/json" },
             .{ .name = "cache-control", .value = "no-store" },
+            .{ .name = "x-loom-manage", .value = if (manage) "1" else "0" },
         },
     });
 }
@@ -43,7 +58,7 @@ fn respond(request: *Request, status: http.Status, body: []const u8) !void {
 fn reject(request: *Request, status: http.Status) !void {
     var buf: [96]u8 = undefined;
     const message = try std.fmt.bufPrint(&buf, "{{\"error\":\"{s}\"}}", .{status.phrase().?});
-    return respond(request, status, message);
+    return respond(request, status, message, false);
 }
 
 fn localRequest(request: *const Request, origin: []const u8) bool {
@@ -75,6 +90,7 @@ fn asset(request: *Request, comptime file: []const u8, mime: []const u8) !void {
 const Service = struct {
     owner: []const u8,
     reader: ?[]const u8,
+    manager: ?[]const u8,
     workspace: bool,
     origin: []const u8,
     api: *const Api,
@@ -113,7 +129,7 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
         if (std.mem.eql(u8, target, "/workspace.css")) return asset(&request, "workspace.css", "text/css");
         if (std.mem.eql(u8, target, "/workspace.js")) return asset(&request, "workspace.js", "text/javascript");
     }
-    if (!authorized(&request, service.owner, service.reader, service.workspace)) return reject(&request, .unauthorized);
+    const access = authorize(&request, service) orelse return reject(&request, .unauthorized);
     const method = request.head.method;
     if (method != .POST and method != .GET) return reject(&request, .method_not_allowed);
     if (request.head.transfer_compression != .identity) return reject(&request, .unsupported_media_type);
@@ -163,7 +179,7 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
         error.TooLarge => .payload_too_large,
         else => .internal_server_error,
     });
-    return respond(&request, .ok, json);
+    return respond(&request, .ok, json, access == .manage);
 }
 
 fn expire(io: Io, stream: Io.net.Stream) void {
@@ -171,7 +187,7 @@ fn expire(io: Io, stream: Io.net.Stream) void {
     stream.shutdown(io, .both) catch {};
 }
 
-pub fn serve(io: Io, port: u16, owner: []const u8, read_token: ?[]const u8, workspace: bool, context: *const Api) !void {
+pub fn serve(io: Io, port: u16, owner: []const u8, read_token: ?[]const u8, manager: ?[]const u8, workspace: bool, context: *const Api) !void {
     if (owner.len < 32) return error.InvalidToken;
     if (read_token) |token| if (token.len < 32 or matches(token, owner)) return error.InvalidToken;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
@@ -179,7 +195,7 @@ pub fn serve(io: Io, port: u16, owner: []const u8, read_token: ?[]const u8, work
     defer listener.deinit(io);
     var buf: [64]u8 = undefined;
     const origin = try std.fmt.bufPrint(&buf, "http://127.0.0.1:{d}", .{listener.socket.address.getPort()});
-    var service = Service{ .owner = owner, .reader = read_token, .workspace = workspace, .origin = origin, .api = context };
+    var service = Service{ .owner = owner, .reader = read_token, .manager = manager, .workspace = workspace, .origin = origin, .api = context };
     var requests: Io.Group = .init;
     defer requests.cancel(io);
     std.debug.print("Listening on {s}\n", .{origin});

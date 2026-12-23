@@ -71,6 +71,21 @@ const schema_v3 =
     \\PRAGMA user_version=3;
 ;
 
+const schema_v4 =
+    \\CREATE INDEX recent_sources ON sources(recorded_at);
+    \\CREATE TABLE relationships(
+    \\  id TEXT NOT NULL, revision INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+    \\  status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','revoked')),
+    \\  source_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    \\  subject_id TEXT NOT NULL, subject TEXT NOT NULL, relation TEXT NOT NULL,
+    \\  object_id TEXT NOT NULL, object TEXT NOT NULL, valid_from TEXT NOT NULL, valid_until TEXT,
+    \\  PRIMARY KEY(id, revision),
+    \\  FOREIGN KEY(source_id,ordinal) REFERENCES passages(source_id,ordinal) ON DELETE CASCADE
+    \\);
+    \\CREATE INDEX relationships_by_source ON relationships(source_id,ordinal);
+    \\PRAGMA user_version=4;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -96,20 +111,21 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
             \\      AND name IN ('sync_state','sync_exclusions','sync_deferred','embeddings'))=4)
             \\   AND (user_version<3 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='briefing_delivery'))
+            \\   AND (user_version<4 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='relationships'))
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
-        if (std.mem.eql(u8, state, "empty")) try self.exec(schema);
-        if (std.mem.eql(u8, state, "empty") or std.mem.eql(u8, state, "1")) try self.exec(schema_v2);
-        if (!std.mem.eql(u8, state, "3")) try self.exec(schema_v3);
+        const version = if (std.mem.eql(u8, state, "empty")) 0 else try std.fmt.parseInt(usize, state, 10);
+        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4 };
+        for (migrations[version..]) |migration| try self.exec(migration);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
         defer alloc.free(journal);
@@ -174,13 +190,13 @@ pub const Archive = struct {
         return inserted;
     }
 
-    // Order updates after both edits and removals, even within one millisecond.
+    // Order updates after edits, reviews and removals, even within one millisecond.
     fn nextTime(self: *Archive, alloc: Allocator, kind: []const u8, key: []const u8) ![]const u8 {
         return try self.query(alloc,
             \\SELECT CASE WHEN latest>=stamp THEN strftime('%Y-%m-%dT%H:%M:%fZ',latest,'+0.001 seconds')
             \\ ELSE stamp END FROM (
-            \\   SELECT max(coalesce(superseded_at,recorded_at)) AS latest, strftime('%Y-%m-%dT%H:%M:%fZ','now') AS stamp
-            \\   FROM sources WHERE kind=? AND source_key=?
+            \\   SELECT max(coalesce(s.superseded_at,r.recorded_at,s.recorded_at)) AS latest, strftime('%Y-%m-%dT%H:%M:%fZ','now') AS stamp
+            \\   FROM sources s LEFT JOIN relationships r ON r.source_id=s.id WHERE kind=? AND source_key=?
             \\ )
         , &.{ kind, key }) orelse return error.Sqlite;
     }
@@ -315,7 +331,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=4");
+    try db.exec("PRAGMA user_version=5");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));

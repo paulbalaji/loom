@@ -38,7 +38,7 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             }
             if (try scanner.next() != .array_end) return error.InvalidInput;
         } else {
-            const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal");
+            const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal") or std.mem.eql(u8, name, "revision");
             const actual = try scanner.peekNextTokenType();
             const nullable = root and std.mem.eql(u8, name, "expected") and actual == .null;
             const expected: std.json.TokenType = if (numeric) .number else .string;

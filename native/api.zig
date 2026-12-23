@@ -1,6 +1,7 @@
 const std = @import("std");
 const semantic = @import("semantic.zig");
 const sync = @import("sync.zig");
+const relationships = @import("relationships.zig");
 const records = @import("records.zig");
 const Archive = @import("archive.zig").Archive;
 const Allocator = std.mem.Allocator;
@@ -139,7 +140,14 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\SELECT json_array(source_key,reason,attempts) FROM sync_deferred WHERE source_key=?
     , &.{key}) else null;
     if (versions == 0 and pending_item == null) return error.NotFound;
-    const confirm = records.digest(if (pending_item) |item| try std.mem.concat(alloc, u8, &.{ snapshot, item }) else snapshot);
+    // A review can change what will be erased without changing the original.
+    const links = try db.query(alloc,
+        \\SELECT json_group_array(json_array(id,revision)) FROM (
+        \\ SELECT r.id,max(r.revision) revision FROM sources s JOIN relationships r ON r.source_id=s.id
+        \\ WHERE s.kind=? AND s.source_key=? GROUP BY r.id ORDER BY r.id
+        \\)
+    , &args) orelse return error.Sqlite;
+    const confirm = records.digest(try std.mem.concat(alloc, u8, &.{ snapshot, pending_item orelse "", links }));
     if (request.confirm) |value| {
         if (!eq(value, &confirm)) return error.Conflict;
         if (synced) {
@@ -150,8 +158,27 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
         try db.exec("COMMIT");
         return records.json(alloc, .{ .deleted = true, .versions = versions });
     }
+    const total = try db.query(alloc, "SELECT json_array_length(?)", &.{links}) orelse return error.Sqlite;
+    const preview = try records.json(alloc, .{
+        .versions = versions,
+        .relationships = try std.fmt.parseInt(usize, total, 10),
+        .deferred = pending_item != null,
+        .confirm = @as(Text, &confirm),
+    });
     try db.exec("COMMIT");
-    return records.json(alloc, .{ .versions = versions, .deferred = pending_item != null, .confirm = @as(Text, &confirm) });
+    return preview;
+}
+
+fn activity(db: *Archive, alloc: Allocator, body: Text) !Text {
+    _ = try records.parse(struct {}, alloc, body);
+    return try db.query(alloc,
+        \\SELECT json_object('items',json_group_array(json_object(
+        \\ 'source_id',s.id,'kind',s.kind,'source_key',s.source_key,
+        \\ 'recorded_at',s.recorded_at,'superseded_at',s.superseded_at,
+        \\ 'title',(SELECT title FROM passages WHERE source_id=s.id ORDER BY ordinal LIMIT 1),
+        \\ 'passages',(SELECT count(*) FROM passages WHERE source_id=s.id))))
+        \\FROM (SELECT * FROM sources ORDER BY recorded_at DESC,rowid DESC LIMIT 30) s
+    , &.{}) orelse error.Sqlite;
 }
 
 fn original(db: *Archive, alloc: Allocator, id: Text) !Text {
@@ -173,6 +200,11 @@ pub const Api = struct {
     pub fn handle(self: *const Api, alloc: Allocator, method: std.http.Method, path: Text, body: Text) !Text {
         if (method == .GET and std.mem.startsWith(u8, path, "/sources/")) return original(self.db, alloc, path["/sources/".len..]);
         if (method != .POST) return error.NotFound;
+        if (eq(path, "/activity")) return activity(self.db, alloc, body);
+        if (eq(path, "/original")) {
+            const request = try records.parse(struct { id: Text }, alloc, body);
+            return original(self.db, alloc, request.id);
+        }
         if (eq(path, "/sources")) {
             const source = try records.Source.fromJson(alloc, body);
             const blob = try records.json(alloc, source);
@@ -191,6 +223,9 @@ pub const Api = struct {
         if (eq(path, "/briefing")) return @import("briefing.zig").briefing(self.db, alloc, body);
         if (eq(path, "/search")) return search(self.db, alloc, body);
         if (eq(path, "/identity")) return identity(self.db, alloc, body);
+        if (eq(path, "/relationships")) return relationships.propose(self.db, alloc, body);
+        if (eq(path, "/relationships/review")) return relationships.review(self.db, alloc, body);
+        if (eq(path, "/relationships/search")) return relationships.search(self.db, alloc, body);
         if (eq(path, "/forget")) return forget(self.db, alloc, body);
         return error.NotFound;
     }

@@ -25,7 +25,7 @@
         </svg>
         Loom
       </div>
-      <span class="label">Local · Read only</span>
+      <span class="label" id="mode">Local archive</span>
       <button id="lock" hidden>Lock</button>
     </header>
     <main>
@@ -36,7 +36,7 @@
             Search notes and documents on this device, including earlier
             versions.
           </p>
-          <label for="token">Search-only token</label>
+          <label for="token">Search or management token</label>
           <div class="row">
             <input
               id="token"
@@ -52,7 +52,10 @@
               Unlock <span aria-hidden="true">→</span>
             </button>
           </div>
-          <p id="privacy">This tab clears your token when you lock or leave.</p>
+          <p id="privacy">
+            Never paste your owner token here. Locking or leaving this tab
+            clears your workspace token.
+          </p>
           <p role="status" id="notice"></p>
           <noscript>Enable JavaScript to use local search.</noscript>
         </div>
@@ -96,50 +99,91 @@
           </g>
         </svg>
       </section>
-      <section id="workspace" hidden aria-labelledby="heading">
-        <h1 id="heading">Search your <em>archive.</em></h1>
-        <form id="search" role="search" autocomplete="off" spellcheck="false">
-          <div class="row">
-            <input
-              id="q"
-              type="search"
-              maxlength="4000"
-              aria-label="Keywords"
-              placeholder="Search by keyword"
-            />
-            <button id="submit">
-              Search <span aria-hidden="true">→</span>
-            </button>
+      <section id="workspace" hidden aria-label="Local archive">
+        <div id="listing">
+          <nav id="views" hidden aria-label="Archive views">
+            <button id="find" aria-pressed="true">Search</button>
+            <button id="activity" aria-pressed="false">Recent activity</button>
+          </nav>
+          <h1 id="heading">Search your <em>archive.</em></h1>
+          <h1 id="recent" hidden>Recent <em>activity.</em></h1>
+          <form id="search" role="search" autocomplete="off" spellcheck="false">
+            <div class="row">
+              <input
+                id="q"
+                type="search"
+                maxlength="4000"
+                aria-label="Keywords"
+                placeholder="Search by keyword"
+              />
+              <button id="submit">
+                Search <span aria-hidden="true">→</span>
+              </button>
+            </div>
+            <div class="filters">
+              <label
+                >Entity<input
+                  id="entity"
+                  maxlength="256"
+                  placeholder="Name or alias"
+              /></label>
+              <label
+                >Source type
+                <select id="kind">
+                  <option value="">All types</option>
+                  <option value="note">Note</option>
+                  <option value="document">Document</option>
+                  <option value="silvergrain">Silvergrain</option>
+                </select>
+              </label>
+              <label
+                >As of (UTC)<input
+                  id="asOf"
+                  type="date"
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  title="Archive at the end of this day in UTC"
+              /></label>
+              <button type="button" id="clear">Reset</button>
+            </div>
+          </form>
+          <p role="status" id="status"></p>
+          <ol id="results" aria-label="Passages"></ol>
+        </div>
+        <section id="inspector" hidden aria-label="Source inspection">
+          <button id="back" class="link">← Back to results</button>
+          <p id="detail-status" role="status"></p>
+          <div id="record" hidden>
+            <p class="label" id="source-version"></p>
+            <h1 id="source-title" dir="auto"></h1>
+            <dl>
+              <dt>Source key</dt>
+              <dd id="source-key"></dd>
+              <dt>Source ID</dt>
+              <dd><code id="source-id"></code></dd>
+              <dt>Recorded</dt>
+              <dd id="source-date"></dd>
+              <dt>Entities</dt>
+              <dd id="source-entities"></dd>
+            </dl>
+            <button id="forget" class="link">Preview deletion</button>
+            <section id="preview" hidden aria-labelledby="warning">
+              <h2 id="warning">Delete this source?</h2>
+              <p id="impact"></p>
+              <p>This cannot be undone. Existing backups are unchanged.</p>
+              <div class="row">
+                <button id="cancel">Cancel</button>
+                <button id="confirm">Delete all versions</button>
+              </div>
+            </section>
+            <h2 id="text-heading">Source text</h2>
+            <p id="original" class="excerpt" dir="auto"></p>
+            <details id="provider" hidden>
+              <summary>Original provider bytes (base64url)</summary>
+              <code id="bytes" tabindex="0"></code>
+            </details>
           </div>
-          <div class="filters">
-            <label
-              >Entity<input
-                id="entity"
-                maxlength="256"
-                placeholder="Name or alias"
-            /></label>
-            <label
-              >Source type
-              <select id="kind">
-                <option value="">All types</option>
-                <option value="note">Note</option>
-                <option value="document">Document</option>
-                <option value="silvergrain">Silvergrain</option>
-              </select>
-            </label>
-            <label
-              >As of (UTC)<input
-                id="asOf"
-                type="date"
-                min="0001-01-01"
-                max="9999-12-31"
-                title="Archive at the end of this day in UTC"
-            /></label>
-            <button type="button" id="clear">Reset</button>
-          </div>
-        </form>
-        <p role="status" id="status"></p>
-        <ol id="results" aria-label="Passages"></ol>
+        </section>
       </section>
     </main>
     <template id="passage">
@@ -163,6 +207,16 @@
               <dd class="entities"></dd>
             </dl>
           </details>
+        </article>
+      </li>
+    </template>
+    <template id="version">
+      <li>
+        <div class="stamp"><span class="label"></span><time></time></div>
+        <article>
+          <h2 dir="auto"></h2>
+          <p class="version-info"></p>
+          <p class="key" dir="auto"></p>
         </article>
       </li>
     </template>

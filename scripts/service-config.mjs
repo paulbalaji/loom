@@ -27,14 +27,17 @@ function check(info) {
     throw new Error("Expected private native service files");
 }
 
+const credentials = new Map([
+  ["LOOM_TOKEN", "owner.token"],
+  ["LOOM_READ_TOKEN", "search.token"],
+  ["LOOM_MANAGE_TOKEN", "manage.token"],
+]);
+
 export function nativeToken(key) {
   const info = lstatSync(dir);
   check(info);
   if (!info.isDirectory()) throw new Error("Expected native directory");
-  const file = join(
-    dir,
-    key === "LOOM_READ_TOKEN" ? "search.token" : "owner.token",
-  );
+  const file = join(dir, credentials.get(key));
   const fd = openSync(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -53,12 +56,17 @@ export function nativeToken(key) {
   }
 }
 
-export function initialize() {
+export function initialize(manage = false) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const info = lstatSync(dir);
   check(info);
   if (!info.isDirectory()) throw new Error("Expected private directory");
-  for (const name of ["owner.token", "search.token"]) {
+  const env = {
+    LOOM_DB: join(realpathSync(dir), "archive.sqlite"),
+    LOOM_PORT: String(port),
+  };
+  for (const [key, name] of credentials) {
+    if (key === "LOOM_MANAGE_TOKEN" && !manage) continue;
     try {
       writeFileSync(join(dir, name), randomBytes(32).toString("hex") + "\n", {
         flag: "wx",
@@ -67,13 +75,9 @@ export function initialize() {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
     }
+    env[key] = nativeToken(key);
   }
-  return {
-    LOOM_DB: join(realpathSync(dir), "archive.sqlite"),
-    LOOM_PORT: String(port),
-    LOOM_TOKEN: nativeToken("LOOM_TOKEN"),
-    LOOM_READ_TOKEN: nativeToken("LOOM_READ_TOKEN"),
-  };
+  return env;
 }
 
 export function nativeClient(key) {

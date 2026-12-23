@@ -23,7 +23,7 @@ test("a failed migration rolls back all schema changes and can be retried", asyn
   try {
     // Recreate v1 and force a collision on the last table of the upgrade.
     db.exec(
-      "DROP TABLE briefing_delivery; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; DROP TABLE embeddings; PRAGMA user_version=1; CREATE TABLE embeddings(dummy)",
+      "DROP INDEX recent_sources; DROP TABLE relationships; DROP TABLE briefing_delivery; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; DROP TABLE embeddings; PRAGMA user_version=1; CREATE TABLE embeddings(dummy)",
     );
     service.refuse();
     assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);
@@ -239,6 +239,88 @@ test("workspace defaults off, only search credentials are accepted from a browse
     assert.equal(res.status, status);
     await res.json();
   }
+});
+
+test("management is opt-in, same-origin and limited to review and erasure", async (t) => {
+  const service = archive(t);
+  const manager = "manage".repeat(7);
+  service.refuse({ LOOM_MANAGE_TOKEN: manager });
+  for (const token of [owner, reader, "short"])
+    service.refuse({ LOOM_WORKSPACE: "1", LOOM_MANAGE_TOKEN: token });
+
+  let api = await service.start({ LOOM_WORKSPACE: "1" });
+  async function post(
+    path,
+    body,
+    expected,
+    token = manager,
+    origin = api.url,
+    marker = "1",
+  ) {
+    const response = await fetch(api.url + path, {
+      method: "POST",
+      headers: {
+        ...(origin && { origin }),
+        ...(marker && { "x-loom-workspace": marker }),
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, expected, path);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(
+      response.headers.get("x-loom-manage"),
+      token === manager && expected === 200 ? "1" : "0",
+    );
+    return response.json();
+  }
+  await post("/search", {}, 401);
+  await service.crash();
+  api = await service.start({
+    LOOM_WORKSPACE: "1",
+    LOOM_MANAGE_TOKEN: manager,
+  });
+  await post("/activity", {}, 401, manager, null);
+  await post("/activity", {}, 401, manager, api.url, null);
+  await post("/activity", {}, 400, manager, "https://example.test");
+  await post("/search", {}, 200, reader);
+  await post("/search", {}, 200);
+  for (const path of ["/activity", "/original", "/forget"]) {
+    await post(path, {}, 401, reader);
+    await post(path, {}, 401, owner);
+    await api(path, {}, 401, manager);
+  }
+  for (const path of [
+    "/sources",
+    "/sync/page",
+    "/identity",
+    "/briefing/due",
+    "/relationships",
+    "/relationships/search",
+  ])
+    await post(path, {}, 401);
+  await post("/activity", { limit: 200 }, 400);
+  const { id } = await api("/sources", note);
+  const original = await post("/original", { id }, 200);
+  assert.equal(original.original.raw, note.raw);
+  const { confirm } = await post("/forget", target, 200);
+  const latest = await api("/sources", { ...note, raw: "Updated" });
+  await post("/forget", { ...target, confirm }, 409);
+  const { items } = await post("/activity", {}, 200);
+  assert.deepEqual(
+    items.map((row) => row.source_id),
+    [latest.id, id],
+  );
+  assert.equal(items[0].superseded_at, null);
+  assert.equal(items[1].superseded_at, items[0].recorded_at);
+  assert.equal(items[1].passages, 1);
+  assert.equal(items[1].title, note.title);
+  assert.ok(!JSON.stringify(items).includes(note.raw));
+  const preview = await post("/forget", target, 200);
+  await post("/forget", { ...target, confirm: preview.confirm }, 200);
+  assert.deepEqual(await post("/activity", {}, 200), { items: [] });
+  await post("/original", { id }, 404);
 });
 
 test("idle connections do not block other clients and concurrent writes serialize", async (t) => {

@@ -24,6 +24,10 @@ pub fn main(init: std.process.Init) !void {
     const port = std.fmt.parseInt(u16, env.get("LOOM_PORT") orelse "8788", 10) catch return error.InvalidPort;
     const workspace = std.mem.eql(u8, env.get("LOOM_WORKSPACE") orelse "0", "1");
     if (workspace and reader == null) return error.MissingReadToken;
+    const manager = if (env.get("LOOM_MANAGE_TOKEN")) |v| try token(v) else null;
+    if (manager) |m| {
+        if (!workspace or std.mem.eql(u8, m, owner) or std.mem.eql(u8, m, reader.?)) return error.InvalidToken;
+    }
     const path = try alloc.dupeSentinel(u8, env.get("LOOM_DB") orelse return error.MissingDatabasePath, 0);
     if (!std.Io.Dir.path.isAbsolute(path)) return error.InvalidPath;
     const dir = std.Io.Dir.path.dirname(path) orelse return error.InvalidPath;
@@ -36,7 +40,7 @@ pub fn main(init: std.process.Init) !void {
     var db = try Archive.open(path);
     defer db.close();
     const api = Api{ .db = &db };
-    try server.serve(init.io, port, owner, reader, workspace, &api);
+    try server.serve(init.io, port, owner, reader, manager, workspace, &api);
 }
 
 test {

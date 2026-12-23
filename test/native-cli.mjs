@@ -38,7 +38,11 @@ test("scheduled times follow the local clock through both London clock changes",
 test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "loom-cli-"));
   const env = { LOOM_NATIVE_DIR: dir, LOOM_NATIVE_PORT: "0" };
-  const child = spawn(process.execPath, ["scripts/start-service.mjs"], { env });
+  const child = spawn(
+    process.execPath,
+    ["scripts/start-service.mjs", "--manage"],
+    { env },
+  );
   const closed = once(child, "close");
   t.after(async () => {
     child.kill();
@@ -59,8 +63,9 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
   ]).finally(() => clearTimeout(timeout));
   assert.ok(env.LOOM_NATIVE_PORT, "startup failed");
   const token = (name) => readFileSync(join(dir, name + ".token"), "utf8");
-  assert.notEqual(token("owner"), token("search"));
-  for (const name of ["owner", "search"]) {
+  const names = ["owner", "search", "manage"];
+  assert.equal(new Set(names.map(token)).size, 3);
+  for (const name of names) {
     assert.ok(!log.includes(token(name).trim()));
     assert.equal(statSync(join(dir, name + ".token")).mode & 0o077, 0);
   }
@@ -96,6 +101,34 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
     writeFileSync(input, JSON.stringify(data));
     return cli(operation, input);
   };
+  const meeting = cli(
+    "remember",
+    "visit",
+    "Ada Reed attended the spring meetup.",
+  );
+  const proposal = send("relationship-propose", {
+    source_id: meeting.id,
+    ordinal: 0,
+    subject_id: "person:ada-reed",
+    subject: "Ada Reed",
+    relation: "attended",
+    object_id: "event:spring-meetup",
+    object: "Spring meetup",
+    valid_from: "2026-03-29T10:00:00Z",
+    valid_until: "2026-03-29T11:00:00Z",
+  });
+  assert.equal(proposal.status, "pending");
+  assert.deepEqual(send("relationships", {}).relationships, []);
+  send("relationship-review", {
+    id: proposal.id,
+    revision: proposal.revision,
+    action: "approve",
+  });
+  const links = send("relationships", {
+    entity: "person:ada-reed",
+    at: "2026-03-29T10:30:00Z",
+  });
+  assert.equal(links.relationships[0].source_id, meeting.id);
   const binding = { provider: "calendar", account: "example" };
   const page = send("sync-page", {
     ...binding,

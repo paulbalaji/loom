@@ -19,6 +19,9 @@ async function run() {
       ["sync-deferred", "/sync/deferred"],
       ["sync-retry", "/sync/retry"],
       ["embedding", "/embeddings"],
+      ["relationship-propose", "/relationships"],
+      ["relationship-review", "/relationships/review"],
+      ["relationships", "/relationships/search"],
     ]);
     const commands = [
       ...files.keys(),
