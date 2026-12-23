@@ -32,7 +32,20 @@ function registerControl(db) {
   });
 }
 
-export function openSearch(path, { model, embed, control = false }) {
+export function openSearch(
+  path,
+  { model, embed, control = false, indexPath, table = false },
+) {
+  if (indexPath && table) throw new Error("Choose one vector layout");
+  const target = indexPath
+    ? "side.embeddings"
+    : table
+      ? "main.embeddings"
+      : null;
+  const vectorJoin = target
+    ? ` JOIN ${target} v ON v.passage_id=p.id AND v.source_id=p.source_id AND v.ordinal=p.ordinal `
+    : "";
+  const vectorSource = target ? "v" : "p";
   if (endianness() !== "LE") throw new Error("Expected little-endian host");
   const db = new DatabaseSync(path, {
     readOnly: true,
@@ -46,13 +59,28 @@ export function openSearch(path, { model, embed, control = false }) {
       db.loadExtension(fileURLToPath(library));
       db.enableLoadExtension(false);
     }
-    db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
+    if (indexPath) db.prepare("ATTACH DATABASE ? AS side").run(indexPath);
+    db.exec(
+      "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000",
+    );
   } catch (error) {
     db.close();
     throw error;
   }
 
-  function original(id) {
+  // Read on this connection outside statement snapshots. If another connection
+  // committed during ranking or citation lookup, discard that result entirely.
+  const revision = db.prepare("PRAGMA main.data_version");
+  function stable(read) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = revision.get().data_version;
+      const result = read();
+      if (before === revision.get().data_version) return result;
+    }
+    throw new Failure(409, "Archive changed during read");
+  }
+
+  function loadOriginal(id) {
     const row = db
       .prepare(
         "SELECT s.*,o.blob FROM sources s LEFT JOIN originals o ON o.id=s.id WHERE s.id=?",
@@ -64,6 +92,20 @@ export function openSearch(path, { model, embed, control = false }) {
     if (createHash("sha256").update(blob).digest("hex") !== id)
       throw new Failure(503, "Source integrity check failed");
     return { ...source, original: JSON.parse(blob) };
+  }
+
+  function citation(hit, { asOf } = {}) {
+    const { where, values } = searchPlan(searchInput.parse({ asOf }));
+    return stable(() => {
+      const row = db
+        .prepare(
+          `SELECT p.source_id ${join} ${where}
+        AND p.id=? AND p.source_id=? AND p.ordinal=?`,
+        )
+        .get(...values, hit.id, hit.source_id, hit.ordinal);
+      if (!row) throw new Failure(404, "Unknown citation");
+      return loadOriginal(row.source_id);
+    });
   }
 
   function search(input) {
@@ -86,8 +128,8 @@ export function openSearch(path, { model, embed, control = false }) {
     // Materialize just the IDs and sort keys, then hydrate the requested text.
     const vectors = vector
       ? `
-      SELECT p.id,s.kind,loom_cosine(p.embedding,?) AS score
-      ${join} ${where} AND p.model=? ORDER BY score DESC,p.id DESC LIMIT 50`
+      SELECT p.id,s.kind,loom_cosine(${vectorSource}.embedding,?) AS score
+      ${join} ${vectorJoin} ${where} AND ${vectorSource}.model=? ORDER BY score DESC,p.id DESC LIMIT 50`
       : "SELECT NULL AS id,NULL AS kind,NULL AS score WHERE 0";
     const sql = `
       WITH words AS MATERIALIZED (
@@ -116,15 +158,23 @@ export function openSearch(path, { model, embed, control = false }) {
       ...values,
       filters.limit,
     ];
-    const rows = db.prepare(sql).all(...args);
-    if (vector) semantic = rows[0].indexed ? "active" : "unindexed";
-    const hits = rows
-      .filter((r) => r.id !== null)
-      .map(({ indexed, position, ...hit }) => ({
-        ...hit,
-        entities: JSON.parse(hit.entities),
-      }));
-    return { hits, semantic };
+    const statement = db.prepare(sql);
+    return stable(() => {
+      const rows = statement.all(...args);
+      if (vector) semantic = rows[0].indexed ? "active" : "unindexed";
+      const hits = rows
+        .filter((r) => r.id !== null)
+        .map(({ indexed, position, ...hit }) => ({
+          ...hit,
+          entities: JSON.parse(hit.entities),
+        }));
+      return { hits, semantic };
+    });
   }
-  return { search, original, close: () => db.close() };
+  return {
+    search,
+    citation,
+    original: (id) => stable(() => loadOriginal(id)),
+    close: () => db.close(),
+  };
 }

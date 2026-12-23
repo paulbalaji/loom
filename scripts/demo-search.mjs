@@ -19,7 +19,7 @@ async function demo(query) {
     const reader = openSearch(file, f);
     try {
       const { hits, semantic } = reader.search(query);
-      for (const hit of hits) reader.original(hit.source_id);
+      for (const hit of hits) reader.citation(hit, { asOf: query.asOf });
       console.log(
         JSON.stringify({ fixture: "synthetic", semantic, hits }, null, 2),
       );
