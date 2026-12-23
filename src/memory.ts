@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cosine } from "./cosine";
 import { passages } from "./connectors";
 import { embed } from "./models";
 import {
@@ -119,21 +120,6 @@ const ignored = new Set(
     " ",
   ),
 );
-
-function cosine(a: number[], b: number[]) {
-  if (a.length !== b.length) return 0;
-  let dot = 0,
-    left = 0,
-    right = 0;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i]!;
-    const y = b[i]!;
-    dot += x * y;
-    left += x * x;
-    right += y * y;
-  }
-  return dot / Math.sqrt(left * right) || 0;
-}
 
 async function semanticMatches(
   db: D1Database,
