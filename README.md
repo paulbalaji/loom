@@ -50,7 +50,7 @@ Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exc
 
 ## Read-only sync
 
-The [local sync prototype](docs/sync.md) imports one page at a time from Gmail or a primary Google Calendar. Each service needs a separate, short-lived read-only token. Sync is off by default. Synthetic tests cover interruptions, cancellations, replay and erasure. Large messages can still block a page.
+The [local sync prototype](docs/sync.md) imports one page at a time from Gmail or a primary Google Calendar. Each service needs a separate, short-lived read-only token. Sync is off by default. Synthetic tests cover interruptions, cancellations, replay and erasure. For Gmail, [defer failed messages](docs/sync.md#deferred-gmail) to a private queue and retry or import one larger original separately.
 
 ## Try native search
 
@@ -60,7 +60,7 @@ With [Zig and SQLite headers](docs/native.md#reproduce) installed, run a read-on
 npm run demo:search -- '{"q":"cycling","entity":"Ada"}'
 ```
 
-Zig scores embeddings and combines the text and vector rankings. SQLite applies filters and loads the matching passages. The demo verifies the original behind each citation, prints the hits and removes its temporary archive. Its synthetic vectors exercise ranking behavior. Use the [full search benchmark](docs/search-backends.md) to compare it with the Worker. The [archive update experiment](docs/archive-updates.md) compares three vector layouts and tests what happens when a note changes or disappears during search.
+Zig scores embeddings and combines the text and vector rankings. SQLite applies filters and loads the matching passages. The demo verifies the original behind each citation, prints the hits and removes its temporary archive. Its synthetic vectors exercise ranking behavior. Use the [full search benchmark](docs/search-backends.md) to compare it with the Worker. The [archive update experiment](docs/archive-updates.md) compares three vector layouts and tests what happens when a note changes or disappears during search. The [model migration prototype](docs/model-migration.md) keeps the previous index searchable while its replacement builds.
 
 ## Review claims
 
@@ -106,10 +106,10 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 
 | Route | Input |
 | --- | --- |
-| POST /sync/status, /sync/check, /sync/page | Owner-only [sync protocol](docs/sync.md) used by the CLI |
+| POST /sync/status, /sync/check, /sync/page, /sync/deferred | Owner-only [sync protocol](docs/sync.md) used by the CLI |
 | POST /sources | `{kind,key,raw,...metadata}` |
 | GET /sources/:id | Original and version metadata |
-| POST /forget | Preview with `{kind,key}`, confirm with `{kind,key,confirm}` |
+| POST /forget | Preview with `{kind,key}` or `{slot}` for deferred mail. Repeat with `confirm` to erase. |
 | POST /search | Search fields above, or `{}` for recent passages |
 | POST /chat | `{message,thread?,provider?}` |
 | POST /claims | `{source_id,ordinal,text,model,from,until?}` |
@@ -127,6 +127,6 @@ For MCP, configure a trusted stdio client with command `node` and argument `/abs
 
 Run `npm run check`, `npm test` and `npm run build`. See the [retrieval evaluation](docs/retrieval.md) for the optional local embedding comparison. The [native Zig experiment](docs/native.md) benchmarks SQLite vector ranking with `npm run bench:native`. The Worker runs without a Zig installation. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
 
-The public [website](website/public/) is a separate static deployment. Preview it with `npx wrangler dev --local --config website/wrangler.jsonc`. Only the files under `website/public/` are served. The site has no backend bindings. A separate [HTTP-only route](website/redirect.jsonc) upgrades requests on the apex to HTTPS. The redirect Worker runs only on plain HTTP. Deploy these two configurations independently with `npx wrangler deploy --config website/wrangler.jsonc` and `npx wrangler deploy --config website/redirect.jsonc` after verifying your zone.
+The public [website](website/public/) is a separate static deployment. For resize checks, run `npx playwright install --only-shell chromium webkit` once and then `npm run test:layout`. Preview it with `npx wrangler dev --local --config website/wrangler.jsonc`. Only the files under `website/public/` are served. The site has no backend bindings. A separate [HTTP-only route](website/redirect.jsonc) upgrades requests on the apex to HTTPS. The redirect Worker runs only on plain HTTP. Deploy these two configurations independently with `npx wrangler deploy --config website/wrangler.jsonc` and `npx wrangler deploy --config website/redirect.jsonc` after verifying your zone.
 
 [MIT license](LICENSE)

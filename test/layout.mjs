@@ -19,6 +19,10 @@ const sizes = [
   [640, 360],
   [621, 380],
   [620, 720],
+  [620, 320],
+  [568, 320],
+  [560, 320],
+  [559, 320],
   [540, 840],
   [390, 844],
   [366, 668],
@@ -81,7 +85,7 @@ for (const engine of [chromium, webkit]) {
         }
         if (rect(".weave").bottom > rect("#how").top + 1)
           issues.push("artwork outside hero");
-        if (innerHeight >= 560 || (innerWidth > 620 && innerHeight >= 360)) {
+        if (innerHeight >= 560 || (innerWidth >= 560 && innerHeight >= 320)) {
           if (rect(".actions").bottom > innerHeight)
             issues.push("primary actions below fold");
         }

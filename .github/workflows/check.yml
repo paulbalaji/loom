@@ -21,7 +21,7 @@ jobs:
       - run: npm run test:native
 
   layout:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -32,7 +32,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - run: npx playwright install --only-shell chromium webkit
       - run: npm run test:layout
 
   prototype:
