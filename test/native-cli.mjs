@@ -94,6 +94,8 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
     brief.items.map((i) => i.source_id),
     [included.id],
   );
+  const original = cli("remember", "locker", "The telescope is in locker 17.");
+  const asOf = cli("source", original.id).recorded_at;
   const { id } = cli("remember", "locker", "The telescope is in locker 42.");
   assert.equal(cli("source", id).original.key, "locker");
   assert.equal(cli("search", "telescope").hits[0].source_id, id);
@@ -199,7 +201,7 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
       readOnly: true,
     });
     try {
-      // Observe commits from other connections throughout both questions.
+      // Observe commits from other connections throughout these questions.
       const version = db.prepare("PRAGMA data_version");
       const before = version.get();
       const result = cli("ask", "Where is the telescope?");
@@ -207,6 +209,15 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
       assert.equal(result.semantic, "off");
       assert.match(result.answer, /The telescope is in locker 42\./);
       assert.deepEqual(result.citations, [{ source_id: id, ordinal: 0 }]);
+      const old = cli(
+        "ask",
+        "Where is the telescope?",
+        JSON.stringify({ asOf }),
+      );
+      assert.equal(old.asOf, asOf);
+      assert.match(old.answer, /locker 17/);
+      assert.doesNotMatch(old.answer, /locker 42/);
+      assert.deepEqual(old.citations, [{ source_id: original.id, ordinal: 0 }]);
 
       const empty = cli("ask", "Aurora?", "{}");
       assert.equal(empty.status, "insufficient");

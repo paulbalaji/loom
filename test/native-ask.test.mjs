@@ -569,6 +569,7 @@ test("native ask defaults to excerpts and requires explicit local model options"
     await assert.rejects(run(invalid));
   const result = await run();
   assert.equal(result.status, "excerpts");
+  assert.ok(!("asOf" in result));
   assert.deepEqual(result.citations, [
     { source_id: hit.source_id, ordinal: hit.ordinal },
   ]);
@@ -578,6 +579,126 @@ test("native ask defaults to excerpts and requires explicit local model options"
   assert.equal(embedded.status, "excerpts");
   assert.equal(embedded.semantic, "active");
   assert.deepEqual(events, ["/search", "embed", "/search"]);
+});
+
+test("invalid archive times and historical named chat stop before any request", async (t) => {
+  const { command, events } = threadFixture(t);
+  const options = { ...chat, embedModel: "local-embed" };
+  for (const asOf of [
+    null,
+    0,
+    "",
+    "2025-04-01",
+    "2025-04-01T12:00Z",
+    "2025-04-01T12:00:00",
+    "2025-04-01T12:00:00+00:00",
+    "2025-04-01T12:00:00.1Z",
+    "2025-04-01T12:00:00.1234Z",
+    "2025-04-01T12:00:00Z ",
+    "2025-02-29T12:00:00Z",
+    "2025-04-01T24:00:00Z",
+  ])
+    await assert.rejects(
+      command("ask", message, JSON.stringify({ ...options, asOf })),
+    );
+  await assert.rejects(
+    command(
+      "chat",
+      "gear",
+      message,
+      JSON.stringify({ ...options, asOf: hit.starts }),
+    ),
+  );
+  assert.deepEqual(events, []);
+});
+
+test("event windows must be ordered, valid and limited to read-only questions", async (t) => {
+  const { command, events } = threadFixture(t);
+  const from = "2028-08-04T09:15:00Z";
+  for (const scope of [
+    { from, until: "2028-08-04T09:15:00.000Z" },
+    { from: "2028-08-04T09:15:00.001Z", until: from },
+    { from, until: "2028-08-04T09:14:59.999Z" },
+    { from: "2028-08-04T09:15:00+01:00" },
+    { until: "2028-02-30T08:00:00Z" },
+    { from: null },
+  ])
+    await assert.rejects(
+      command(
+        "ask",
+        message,
+        JSON.stringify({ ...chat, embedModel: "local-embed", ...scope }),
+      ),
+    );
+  for (const scope of [{ from }, { until: from }])
+    await assert.rejects(
+      command("chat", "gear", message, JSON.stringify({ ...chat, ...scope })),
+      /read-only/,
+    );
+  assert.deepEqual(events, []);
+});
+
+test("historical excerpts and empty results return the normalized archive time", async (t) => {
+  const { run, queries, events, pages } = fixture(t);
+  const asOf = "2024-02-29T09:15:00.000Z";
+  const excerpts = await run({ asOf: "2024-02-29T09:15:00Z" });
+  assert.equal(excerpts.asOf, asOf);
+  assert.equal(excerpts.status, "excerpts");
+  assert.deepEqual(excerpts.citations, [
+    { source_id: hit.source_id, ordinal: hit.ordinal },
+  ]);
+  pages.push([]);
+  const empty = await run({ ...chat, asOf });
+  assert.equal(empty.asOf, asOf);
+  assert.equal(empty.reason, "no_hits");
+  assert.deepEqual(empty.citations, []);
+  assert.deepEqual(events, ["/search", "/search"]);
+  assert.deepEqual(queries, Array(2).fill({ q: message, limit: 5, asOf }));
+});
+
+test("historical hybrid search, drafting and review use one cutoff distinct from event time", async (t) => {
+  const { run, inputs, queries, pages, replies } = fixture(t);
+  const asOf = "2025-03-31T08:10:00.123Z";
+  const from = "2025-04-01T12:00:00.000Z";
+  const until = "2025-04-01T12:00:00.001Z";
+  const options = {
+    ...chat,
+    embedModel: "local-embed",
+    asOf,
+    from: hit.starts,
+    until,
+  };
+  replies.push(draft, approved);
+  const result = await run(options);
+  assert.equal(result.asOf, asOf);
+  assert.equal(result.from, from);
+  assert.equal(result.until, until);
+  assert.equal(result.status, "answered");
+  assert.deepEqual(result.citations, [
+    { source_id: hit.source_id, ordinal: hit.ordinal, quote: hit.body },
+  ]);
+  assert.equal(inputs.length, 2);
+  for (const input of inputs) {
+    assert.equal(input.asOf, asOf);
+    assert.equal(input.from, from);
+    assert.equal(input.until, until);
+    assert.equal(input.question, message);
+    assert.equal(input.evidence[0].starts, hit.starts);
+  }
+  pages.push([hit], []);
+  replies.push(draft, approved);
+  await assert.rejects(run(options), /results changed/i);
+  assert.deepEqual(
+    queries,
+    Array(4).fill({
+      q: message,
+      limit: 5,
+      asOf,
+      from,
+      until,
+      embedding: { model: "local-embed", vector: [0.8, 0.6] },
+    }),
+  );
 });
 
 test("reviewed answers recheck the same vector search without history or writes", async (t) => {
@@ -599,6 +720,7 @@ test("reviewed answers recheck the same vector search without history or writes"
   assert.deepEqual(queries[1], queries[0]);
   assert.deepEqual(inputs[0].history, []);
   assert.equal(inputs[1].history, undefined);
+  assert.ok(inputs.every((input) => !("asOf" in input)));
 });
 
 test("an approved draft cannot survive removed or changed evidence", async (t) => {
@@ -653,12 +775,15 @@ test("failed embedding keeps keyword search available without changing the reche
       ? new Response(null, { status: 503 })
       : chatFetch(url, init),
   );
-  replies.push(draft, approved);
-  const result = await run({ ...chat, embedModel: "missing" });
-  assert.equal(result.semantic, "unavailable");
-  assert.equal(result.status, "answered");
-  assert.deepEqual(queries, [
-    { q: message, limit: 5 },
-    { q: message, limit: 5 },
-  ]);
+  for (const scope of [{}, { asOf: "2025-04-01T12:00:00.001Z" }]) {
+    replies.push(draft, approved);
+    const result = await run({ ...chat, embedModel: "missing", ...scope });
+    assert.equal(result.semantic, "unavailable");
+    assert.equal(result.status, "answered");
+    assert.equal(result.asOf, scope.asOf);
+    assert.deepEqual(
+      queries.splice(0),
+      Array(2).fill({ q: message, limit: 5, ...scope }),
+    );
+  }
 });

@@ -15,7 +15,15 @@ const localModel = z
   .max(256)
   .regex(/^[a-z0-9][a-z0-9._:/-]*$/i)
   .refine((name) => !/[:-]cloud(?:$|:)/i.test(name));
+// Match records.instant in the native service before sending anything to Ollama.
+const utc = z.iso
+  .datetime({ precision: 0 })
+  .or(z.iso.datetime({ precision: 3 }))
+  .transform((value) => new Date(value).toISOString());
 const settings = z.strictObject({
+  asOf: utc.optional(),
+  from: utc.optional(),
+  until: utc.optional(),
   chatModel: localModel.optional(),
   embedModel: localModel.optional(),
   followUp: z
@@ -88,9 +96,13 @@ async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
     throw new Error(
-      "Expected optional local chatModel, embedModel and followUp (true or a head with subject or continue)",
+      "Expected local model options, followUp or UTC asOf, from and until with seconds or milliseconds and Z",
     );
-  const { chatModel, embedModel, followUp } = parsed.data;
+  const { chatModel, embedModel, followUp, ...scope } = parsed.data;
+  const scoped = Object.keys(scope).length > 0;
+  if (thread && scoped) throw new Error("Time filters require read-only ask");
+  if (scope.from && scope.until && scope.from >= scope.until)
+    throw new Error("Expected from before until");
   if (followUp && (!thread || !chatModel))
     throw new Error("followUp requires chat with a local chatModel");
   const chat = chatInput.safeParse({
@@ -154,7 +166,7 @@ async function question(api, message, options, thread) {
   const binding = subject
     ? { subject, subject_confirmed: followUp !== true }
     : {};
-  const query = { q: subject ? subject + ": " + q : q, limit: 5 };
+  const query = { q: subject ? subject + ": " + q : q, limit: 5, ...scope };
   if (embedModel) {
     const embedding = await queryEmbedding(embedModel, query.q);
     if (embedding) query.embedding = embedding;
@@ -164,7 +176,7 @@ async function question(api, message, options, thread) {
   try {
     response = await answer(
       { OLLAMA_CHAT_MODEL: chatModel },
-      { ...chat.data, message: query.q },
+      { ...chat.data, message: query.q, ...(scoped && { scope }) },
       hits,
       chatModel && prior
         ? prior.turns
@@ -177,6 +189,7 @@ async function question(api, message, options, thread) {
   }
   const result = {
     ...response,
+    ...scope,
     semantic: embedModel && !query.embedding ? "unavailable" : semantic,
   };
   if (thread) {
