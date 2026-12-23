@@ -4,6 +4,15 @@ import test from "node:test";
 import { archive, identity, note, reader, target } from "./service-fixture.mjs";
 
 const embedding = { model: "air", vector: [1, 0] };
+const calendar = { provider: "calendar", account: "example@example.test" };
+const item = { key: "trip", raw: "Cedar trip", at: "2025-04-01T12:00:00Z" };
+const pause = (api, expected, binding = calendar) =>
+  api("/sync/page", {
+    ...binding,
+    expected,
+    items: [],
+    deferred: [{ key: item.key, reason: "unreadable" }],
+  });
 const keys = ({ hits }) => hits.map((hit) => hit.source_key);
 function index(api, source_id, vector = embedding.vector, ordinal = 0) {
   return api("/embeddings", {
@@ -170,4 +179,89 @@ test("vectors survive restart, respect historical versions and cascade on confir
   } finally {
     db.close();
   }
+});
+
+test("deferred calendar revisions remain historical while current search follows retry and retirement", async (t) => {
+  const api = await archive(t).start();
+  const search = (query) => api("/search", query, 200, reader);
+  const q = "Cedar";
+  const modes = [{}, { q }, { embedding }, { q, embedding }];
+  const { checkpoint } = await api("/sync/page", {
+    ...calendar,
+    items: [item],
+  });
+  const [original] = (await search({ q })).hits;
+  await index(api, original.source_id);
+  const first = await pause(api, checkpoint);
+  for (const query of modes) {
+    assert.deepEqual(await search(query), {
+      semantic: query.embedding ? "unindexed" : "off",
+      hits: [],
+    });
+    assert.deepEqual(
+      (await search({ ...query, asOf: original.recorded_at })).hits,
+      [original],
+    );
+  }
+  const retry = (expected, items) =>
+    api("/sync/retry", { ...calendar, expected, items });
+  await retry(first.checkpoint, [item]);
+  for (const query of modes)
+    assert.deepEqual((await search(query)).hits, [original]);
+
+  const second = await pause(api, first.checkpoint);
+  await retry(second.checkpoint, [{ ...item, raw: "Willow trip" }]);
+  const [latest] = (await search({ q: "Willow" })).hits;
+  assert.notEqual(latest.source_id, original.source_id);
+  assert.deepEqual((await search({ q })).hits, []);
+  assert.deepEqual(await search({ embedding }), {
+    semantic: "unindexed",
+    hits: [],
+  });
+  await index(api, latest.source_id);
+  assert.deepEqual((await search({ embedding })).hits, [latest]);
+  const third = await pause(api, second.checkpoint);
+  await api("/sync/retry", {
+    ...calendar,
+    expected: third.checkpoint,
+    items: [],
+    removed: [item.key],
+  });
+  assert.deepEqual((await search({})).hits, []);
+  assert.deepEqual(await search({ q: "Willow", embedding }), {
+    semantic: "unindexed",
+    hits: [],
+  });
+  assert.deepEqual(
+    (await search({ embedding, asOf: latest.recorded_at })).hits,
+    [latest],
+  );
+});
+
+test("deferred calendar passages cannot crowd deferred Gmail out of either candidate ranking", async (t) => {
+  const api = await archive(t).start();
+  const gmail = { ...calendar, provider: "gmail" };
+  const mail = await api("/sync/page", { ...gmail, items: [item] });
+  const [message] = (await api("/search", {})).hits;
+  await index(api, message.source_id, [3, 4]);
+  await pause(api, mail.checkpoint, gmail);
+  const event = await api("/sync/page", {
+    ...calendar,
+    items: [{ ...item, raw: "Cedar ".repeat(9600) }],
+  });
+  const [top] = (await api("/search", {})).hits;
+  assert.ok(top.ordinal >= 50);
+  for (let i = 0; i <= 50; i++)
+    await index(api, top.source_id, embedding.vector, i);
+  const q = "Cedar";
+  // A reversed vector isolates the keyword arm of hybrid retrieval.
+  const lexical = { q, embedding: { ...embedding, vector: [-1, 0] } };
+  const queries = [{}, { q }, { embedding }, lexical, { q, embedding }];
+  for (const query of queries) {
+    const result = await api("/search", { ...query, limit: 1 });
+    assert.equal(result.hits[0].source_id, top.source_id);
+  }
+  await pause(api, event.checkpoint);
+  for (const query of queries)
+    assert.deepEqual((await api("/search", query)).hits, [message]);
 });

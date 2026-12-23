@@ -18,6 +18,16 @@ pub fn list(db: *Archive, alloc: Allocator, body: Text) !Text {
     , &.{request.after orelse ""}) orelse error.Sqlite;
 }
 
+// Later answers can build on any input of any earlier turn, even if that
+// turn has scrolled off the current page. Keep the history for inspection.
+const calendar_pending =
+    \\SELECT 1 FROM sync_deferred d
+    \\ JOIN sources s ON s.kind='document' AND s.source_key=d.source_key AND s.superseded_at IS NULL
+    \\ JOIN passages p ON p.source_id=s.id
+    \\ JOIN turn_inputs i ON i.passage_id=p.id JOIN turns u ON u.id=i.turn_id
+    \\ WHERE d.provider='calendar' AND u.thread=?1 LIMIT 1
+;
+
 pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
     const request = try records.parse(struct { thread: Text, beforeId: ?u64 = null }, alloc, body);
     try records.identifier(request.thread);
@@ -26,7 +36,7 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\WITH page AS (
         \\ SELECT * FROM turns WHERE thread=?1 AND id<?2 ORDER BY id DESC LIMIT 11
         \\)
-        \\SELECT json_object('head',(SELECT coalesce(max(id),0) FROM turns WHERE thread=?1),
+        \\SELECT json_patch(json_object('head',(SELECT coalesce(max(id),0) FROM turns WHERE thread=?1),
         \\ 'total',(SELECT count(*) FROM turns WHERE thread=?1),
         \\ 'next',CASE WHEN (SELECT count(*) FROM page)>10 THEN min(id) END,
         \\ 'turns',json_group_array(json_object(
@@ -35,6 +45,9 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\ 'status',status,'model',model,'citations',json(citations),
         \\ 'inputs',json((SELECT json_group_array(passage_id) FROM
         \\   (SELECT passage_id FROM turn_inputs WHERE turn_id=t.id ORDER BY position))))))
+        \\,CASE WHEN EXISTS(
+    ++ calendar_pending ++
+        \\) THEN '{"calendar_pending":true}' ELSE '{}' END)
         \\FROM (SELECT * FROM (SELECT * FROM page ORDER BY id DESC LIMIT 10) ORDER BY id) t
     , &.{ request.thread, try alloc.print("{d}", .{request.beforeId orelse std.math.maxInt(i64)}) }) orelse error.Sqlite;
 }
@@ -166,6 +179,7 @@ pub fn append(db: *Archive, alloc: Allocator, body: Text) !Text {
     try db.exec("BEGIN IMMEDIATE");
     errdefer db.exec("ROLLBACK") catch {};
     try checkHead(db, alloc, turn.thread, turn.head);
+    if (try db.query(alloc, calendar_pending, &.{turn.thread}) != null) return error.Conflict;
     // Repeat the same ranked search under the write lock. Passage IDs are
     // immutable and never reused, including for byte-identical reimports.
     const q = try searchQuestion(db, alloc, turn);

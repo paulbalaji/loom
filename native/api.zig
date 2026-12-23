@@ -55,7 +55,8 @@ pub const hits =
     \\ FROM passages p JOIN sources s ON s.id=p.source_id
 ;
 const scope =
-    \\ WHERE ((?1='' AND s.superseded_at IS NULL)
+    \\ WHERE ((?1='' AND s.superseded_at IS NULL AND NOT EXISTS(
+    \\ SELECT 1 FROM sync_deferred d WHERE d.source_key=s.source_key AND d.provider='calendar'))
     \\ OR (?1<>'' AND s.recorded_at<=?1 AND (s.superseded_at IS NULL OR s.superseded_at>?1)))
     \\ AND (?2='' OR s.kind=?2)
     \\ AND (?3='' OR p.starts>=?3 OR p.ends>?3)

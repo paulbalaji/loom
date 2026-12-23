@@ -92,6 +92,15 @@ export function ask(api, message, options = {}) {
   return question(api, message, options);
 }
 
+async function chatHistory(api, thread) {
+  const history = await api("/threads/history", { thread });
+  if (history.calendar_pending)
+    throw new Error(
+      "This thread has a pending calendar update. Retry calendar sync or start a new thread.",
+    );
+  return history;
+}
+
 async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
@@ -116,7 +125,7 @@ async function question(api, message, options, thread) {
     throw new Error(
       "Expected a question of at most 4000 UTF-8 bytes without NUL",
     );
-  const prior = thread ? await api("/threads/history", { thread }) : null;
+  const prior = thread ? await chatHistory(api, thread) : null;
   let subject;
   if (followUp === true) {
     const previous = prior.turns.at(-1)?.question;
@@ -129,7 +138,7 @@ async function question(api, message, options, thread) {
     if (choices.length !== 1 || needsConfirmation(previous, choices[0])) {
       // No append will check the head before displaying these prior spans.
       if (choices.length) {
-        const current = await api("/threads/history", { thread });
+        const current = await chatHistory(api, thread);
         if (current.head !== prior.head)
           throw new Error("The conversation changed. Ask again.");
       }

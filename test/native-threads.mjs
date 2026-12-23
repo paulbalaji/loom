@@ -13,9 +13,8 @@ const evidence = (api, turnId, status) =>
   api("/threads/evidence", { thread, turnId }, status);
 
 // Simulate the interval between retrieving passages and returning a model answer.
-async function draft(api, name = thread) {
+async function draft(api, name = thread, question = "Where is Cedar?") {
   const { head } = await history(api, name);
-  const question = "Where is Cedar?";
   const { hits } = await api("/search", { q: question, limit: 5 });
   const { source_id, ordinal } = hits.find((h) => h.source_key === note.key);
   return {
@@ -242,6 +241,100 @@ test("editing a source invalidates a pending draft and removes saved replies", a
   assert.deepEqual((await history(api)).turns, []);
   await evidence(api, id, 404);
   await append(api, first, 409);
+});
+
+test("deferral rejects a first draft and removal retires dependent saved turns", async (t) => {
+  const api = await archive(t).start();
+  await api("/sources", note);
+  const calendar = { provider: "calendar", account: "synthetic@example.test" };
+  const event = { key: "trip", raw: "Cedar departure.", at: note.at };
+  const first = await api("/sync/page", { ...calendar, items: [event] });
+  const unsaved = await draft(api, "new");
+  assert.equal(unsaved.inputs.length, 2);
+  await append(api, await draft(api, thread, "Pier"));
+  const prefix = await history(api);
+  await append(api, await draft(api));
+  await append(api, await draft(api, thread, "Pier"));
+  const paused = await api("/sync/page", {
+    ...calendar,
+    expected: first.checkpoint,
+    items: [],
+    deferred: [{ key: event.key, reason: "oversize" }],
+  });
+  await append(api, unsaved, 409);
+  assert.equal((await history(api, "new")).total, 0);
+  assert.equal((await history(api)).calendar_pending, true);
+  await api("/sync/retry", {
+    ...calendar,
+    expected: paused.checkpoint,
+    items: [],
+    removed: [event.key],
+  });
+  assert.deepEqual(await history(api), prefix);
+});
+
+test("a deferred calendar input pauses its thread even outside the latest history page", async (t) => {
+  const api = await archive(t).start();
+  await api("/sources", note);
+  const calendar = { provider: "calendar", account: "synthetic@example.test" };
+  const event = { key: "ferry", raw: "Cedar ferry.", at: note.at };
+  const first = await api("/sync/page", { ...calendar, items: [event] });
+  const defer = (expected) =>
+    api("/sync/page", {
+      ...calendar,
+      expected,
+      items: [],
+      deferred: [{ key: event.key, reason: "unreadable" }],
+    });
+
+  const pier = await draft(api, thread, "Pier");
+  assert.equal(pier.inputs.length, 1);
+  await append(api, pier);
+  const prefix = await history(api);
+  const saved = await append(api, await draft(api));
+  const original = await evidence(api, saved.id);
+  assert.deepEqual(
+    original.passages.find((p) => p.body === event.raw).citations,
+    [],
+  );
+
+  let head = saved.id;
+  for (let i = 0; i < 10; i++) head = (await append(api, { ...pier, head })).id;
+  const latest = await history(api);
+  assert.ok(!Object.hasOwn(latest, "calendar_pending"));
+  assert.ok(latest.turns.every((turn) => turn.id > saved.id));
+  const paused = await defer(first.checkpoint);
+  assert.deepEqual(await history(api), { ...latest, calendar_pending: true });
+  const earlier = await api("/threads/history", {
+    thread,
+    beforeId: latest.next,
+  });
+  assert.equal(earlier.calendar_pending, true);
+  assert.equal(earlier.turns.at(-1).id, saved.id);
+  assert.deepEqual(await evidence(api, saved.id), original);
+  await append(api, { ...pier, head }, 409);
+  const other = await append(api, { ...pier, thread: "work" });
+  assert.ok(!Object.hasOwn(await history(api, "work"), "calendar_pending"));
+
+  await api("/sync/retry", {
+    ...calendar,
+    expected: paused.checkpoint,
+    items: [event],
+  });
+  assert.deepEqual(await history(api), latest);
+  const resumed = await append(api, { ...pier, head });
+
+  const again = await defer(paused.checkpoint);
+  assert.equal((await history(api)).calendar_pending, true);
+  await api("/sync/retry", {
+    ...calendar,
+    expected: again.checkpoint,
+    items: [{ ...event, raw: "Willow ferry." }],
+  });
+  assert.deepEqual(await history(api), prefix);
+  await evidence(api, saved.id, 404);
+  await evidence(api, resumed.id, 404);
+  assert.equal((await history(api, "work")).head, other.id);
 });
 
 test("forgetting an uncited input removes its thread suffix and reimport cannot revive an old draft", async (t) => {

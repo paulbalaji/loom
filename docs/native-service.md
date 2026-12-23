@@ -216,6 +216,8 @@ A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings
 
 `npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions by default. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.
 
+Current search, including vector and hybrid search, skips calendar entries with unresolved provider updates. If those are the only matches, `ask` returns `no_hits`. This does not establish that a meeting was cancelled. Check the [retry queue](#normalized-connector-pages). An explicit [historical question](#ask-about-an-earlier-date) can still show what the archive recorded at the selected time.
+
 For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. Loom requests `think: false` for structured Ollama responses. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
 
 ```sh
@@ -271,6 +273,8 @@ npm run loom:native -- chat astronomy 'Who has the telescope key?' '{"chatModel"
 The [local model precautions and embedding options](#read-only-questions) also apply here. History can clarify a reference during drafting. By default, search and review use the current question. Repeat the subject when accuracy matters. Older excerpts can be sent as history even if you originally read them offline.
 
 The Zig service stores each question, result, status, chat model name, citations and ordered passage IDs separately from searchable sources. This includes unsuccessful answers with status `insufficient`. Before committing, it checks the thread head and repeats the search under the same write lock. If the thread or ranked input IDs changed, it rejects the turn. Check history before retrying an interrupted command in case it committed before the connection closed.
+
+**Pending calendar updates.** If any saved turn used an invitation now awaiting a sync retry, the thread pauses. Even an uncited input from an older page can affect later answers. You can still inspect history and evidence. Retry sync or start another thread. An unchanged retry lets you continue. A revision or removal applies the usual retention rules.
 
 **Retention.** Editing, retiring or forgetting a source removes the first turn that used it in each thread, including as uncited input, and every later turn in that thread. Later answers may depend on earlier replies. This is automatic, including during sync. Unrelated threads and earlier turns remain. Independently typed text in another conversation is outside this dependency check. Native backups include saved turns. Older backups, shell history and model logs may retain deleted material.
 
@@ -381,7 +385,7 @@ Use `npm run loom:native -- sync-page page.json` with a normalized file such as 
 
 A binding file contains only `provider` (gmail or calendar) and `account`. Use it with `sync-state` for the current checkpoint or `sync-deferred` for outstanding items. Supply that checkpoint as `expected` on the next page. A replay of the last page is safe. A stale write returns 409. Each page accepts at most 10 distinct keys of 1 to 256 ASCII letters, digits, underscores or hyphens. Each item can carry a title, entities and UTC times. Connector originals are normalized documents with a revision and a reserved source key derived from the provider, account and item ID. Use the provider commands above to retain bytes. A normalized update cannot replace a current original with different text and no bytes.
 
-The retry queue holds up to 1,000 items per binding. Overflow rolls back the entire page. It stores remote IDs and failure reasons (`oversize` or `unreadable`). A failed update leaves the last good version visible. Use `sync-retry retry.json` with the same binding, current checkpoint and a single corrected item in `items`. This leaves the checkpoint unchanged. To erase a synced or queued item, use `forget document` with its exact `source_key` and review the preview before confirming. The confirmed exclusion blocks future pages for that item.
+The retry queue holds up to 1,000 items per binding. Overflow rolls back the entire page. It stores remote IDs and failure reasons (`oversize` or `unreadable`). A deferred Gmail update leaves the last good version visible. A deferred calendar update preserves the archived invitation but withholds it from current search, answers, reminder delivery and daily briefings. Use `sync-retry retry.json` with the same binding, current checkpoint and a single corrected item in `items`. This leaves the checkpoint unchanged. To erase a synced or queued item, use `forget document` with its exact `source_key` and review the preview before confirming. The confirmed exclusion blocks future pages for that item.
 
 ## Access
 
@@ -406,7 +410,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/original` | Accepts `id` and returns the same verified record as GET `/sources/{id}`. |
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
 | POST `/threads/list` | Owner only. Names, latest turn IDs and counts after the optional exclusive name `after`. |
-| POST `/threads/history` | Owner only. Accepts `thread` and optional exclusive `beforeId`. Returns the current `head` (0 for an empty thread), `total`, `turns` and `next`. |
+| POST `/threads/history` | Owner only. Includes `calendar_pending: true` while an unresolved calendar update pauses the thread. Accepts `thread` and optional exclusive `beforeId`. Returns the current `head` (0 for an empty thread), `total`, `turns` and `next`. |
 | POST `/threads/evidence` | Owner only. Accepts `thread` and a positive numeric `turnId`. Returns `thread`, `id` and ordered `passages` or 404 for a missing turn in that thread. |
 | POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs`, optional `embedding` and optional `subject` with a chat model. The subject must be a literal span of up to 128 UTF-8 bytes from the preceding question or the identical confirmed subject on the current head. Set `subject_confirmed` to true only for an explicit owner choice or continuation. The default is false. Replays a five-hit search including that subject. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
 | POST `/threads/forget` | Owner only. Requires `thread` and matching `head`. Returns the number of turns deleted. |
