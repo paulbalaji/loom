@@ -42,11 +42,7 @@ pub fn put(db: *Archive, alloc: Allocator, body: Text) !Text {
         model: Text,
         vector: []const f64,
     }, alloc, body);
-    if (request.source_id.len != 64) return error.InvalidInput;
-    for (request.source_id) |c| switch (c) {
-        '0'...'9', 'a'...'f' => {},
-        else => return error.InvalidInput,
-    };
+    if (!records.lowerHex(request.source_id, 64)) return error.InvalidInput;
     const model = try records.label(request.model);
     const hex = try encode(alloc, request.vector);
     const ordinal = try alloc.print("{d}", .{request.ordinal});

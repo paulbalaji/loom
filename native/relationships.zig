@@ -117,15 +117,9 @@ const relationshipFields =
     \\'valid_from',valid_from,'valid_until',valid_until
 ;
 
-fn validId(id: Text) bool {
-    if (id.len != 32) return false;
-    for (id) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return false;
-    return true;
-}
-
 pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
     const r = try records.parse(struct { id: Text, revision: ?u32 = null }, alloc, body);
-    if (!validId(r.id) or r.revision == 0) return error.InvalidInput;
+    if (!records.lowerHex(r.id, 32) or r.revision == 0) return error.InvalidInput;
     // Revisions are consecutive, starting at one. Paging backwards from the
     // next revision stays stable when another decision arrives.
     return try db.query(alloc,
@@ -155,7 +149,7 @@ pub fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
     // Fixed-width UTC plus the immutable relationship ID breaks ties without
     // depending on the boundary row still being present or pending.
     if (r.before) |cursor| {
-        if (cursor.len != 24 + 32 or !validId(cursor[24..])) return error.InvalidInput;
+        if (cursor.len != 24 + 32 or !records.lowerHex(cursor[24..], 32)) return error.InvalidInput;
         _ = try records.instant(alloc, cursor[0..24]);
     }
     // Resolve review history at asOf independently of the validity interval.
