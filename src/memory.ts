@@ -24,15 +24,21 @@ export async function digest(data: string) {
   ).join("");
 }
 
-export async function ingest(env: Env, source: Source) {
+export async function stageImport(env: Env, source: Source) {
   if (source.key.startsWith("loom-sync:"))
     throw new Failure(400, "Reserved key");
   const plan = await prepareImport(env, source);
+  if (plan.writes.length)
+    await env.ORIGINALS.put(plan.id, plan.blob, {
+      onlyIf: { etagDoesNotMatch: "*" },
+    });
+  return plan;
+}
+
+export async function ingest(env: Env, source: Source) {
+  const plan = await stageImport(env, source);
   if (!plan.writes.length)
     return { id: plan.id, inserted: false, passages: plan.passages };
-  await env.ORIGINALS.put(plan.id, plan.blob, {
-    onlyIf: { etagDoesNotMatch: "*" },
-  });
   const [, insert] = await env.DB.batch(plan.writes);
   return {
     id: plan.id,
