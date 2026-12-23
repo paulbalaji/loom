@@ -269,6 +269,38 @@ npm run --silent bench:clarification > /tmp/loom-clarification.jsonl
 node scripts/score-clarification.mjs /tmp/loom-clarification.jsonl
 ```
 
+## When to confirm a single suggestion
+
+Keep the interruption when another name could fit. A proposed rule ignored capitalized words after “in” for questions about people. It helped with “Inez in Rotterdam”, but also discarded Ewa in “Did Ruby confide in Ewa?”. We dropped that rule from chat. The CLI now ignores a weekday modifier such as “on Sunday” for a capitalized subject. It also checks for competing nouns even when the model bundles them into one suggestion.
+
+The smaller change saved two interruptions on the same clear question about Penn Hall, repeated twice. All 24 ambiguous trials still paused. This is a limited gain. Capitalization alone cannot reliably distinguish names from places, and a missed lowercase option can still change an answer.
+
+| Metric | Previous rule | Broader experiment | Shipped rule |
+| --- | ---: | ---: | ---: |
+| Clear, interrupted | 13/24 | 7/24 | 11/24 |
+| Clear, correct cited answer immediately | 11/24 | 17/24 | 13/24 |
+| Clear, correct after owner supplied subject | 13/13 | 7/7 | 11/11 |
+| Ambiguous, chose automatically | 0/24 | 0/24 | 0/24 |
+| Ambiguous, correct after owner supplied subject | 24/24 | 24/24 | 24/24 |
+| Clear, median to first answer or prompt (ms, n=24) | 1,038 | 1,780 | 1,620 |
+| Clear, median to answer excluding human delay (ms, n=24) | 1,874 | 1,874 | 1,874 |
+| Ambiguous, median to first prompt (ms, n=24) | 569 | 569 | 569 |
+| Ambiguous, median to answer excluding human delay (ms, n=24) | 1,851 | 1,851 | 1,851 |
+
+The [twelve new synthetic pairs](../test/confirmation-fixture.mjs) cover people, ownership and locations. We froze the pairs in `3cbaf24` and the broad experiment in `e8db485`. The narrower rule came after review and is a replay on those same [48 measured trials](benchmarks/confirmation.jsonl). The earlier [clarification set](#clarifying-questions) served only as a regression check.
+
+Each trial ran the local Qwen3.5 9B Q4_K_M resolver once. All policies used its exact list. A simulated owner supplied the intended full phrase at every pause, even when the list was incomplete or empty. We alternated the intended subject by round. The totals after a choice assume perfect corrections. They do not measure how often the menu alone suffices.
+
+We timed resolution and the named chat command separately using the same model, tool versions, digest and local settings as above. We used the explicit subject path in a disposable Zig archive for each distinct phrase. All three rules ended up using the same phrase per trial. The times therefore reuse the same measured work. A prompt costs just the resolver time in this estimate, while an answer also includes retrieval, generation, review and append. Archive setup, the prompt's head recheck, policy evaluation and owner response time are excluded. A faster first response can just mean more clarification prompts.
+
+Run `node scripts/score-confirmation.mjs` to verify the table without a model. To generate new rows with the specified local model, run the following.
+
+```sh
+npm run build:service
+npm run --silent bench:confirmation > /tmp/loom-confirmation.jsonl
+node scripts/score-confirmation.mjs /tmp/loom-confirmation.jsonl
+```
+
 ## Vectorize comparison
 
 Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.

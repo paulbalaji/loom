@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 3 to schema 4 in one transaction. Older binaries cannot open schema 4. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 6 to schema 7 in one transaction. Older binaries cannot open schema 7. Subjects saved before this upgrade remain unconfirmed. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -184,6 +184,18 @@ The Zig service stores each question, result, status, chat model name, citations
 
 **Inspect and delete.** Both listing commands return at most ten items. If `next` is present and non-null, use its value as the last argument to `threads AFTER_NAME` or `history astronomy BEFORE_ID`. History shows the newest page first, ordered oldest to newest within a page. Check `total` and review the latest page before deleting a conversation. Run `npm run loom:native -- forget-thread astronomy HEAD` with the numeric `head` from that review. This deletes the entire thread and leaves source records intact. A changed head invalidates the request.
 
+### Inspect a saved answer
+
+Use the thread name and the specific turn ID from history. For example, to check turn 17 in the astronomy thread, run the following command.
+
+```sh
+npm run loom:native -- evidence astronomy 17
+```
+
+This owner-only command reads up to five passages in their original search order. Each includes the source key, version ID (`source_id`), recording time, passage ordinal, title, body and matching citations. An empty `citations` array marks uncited context. Offline excerpts have citations without quotes. A turn with no search hits has an empty `passages` array.
+
+The command doesn't rerun search or call a model. It shows the retrieved passages for that turn only. Use history to review earlier dialogue. If a turn was removed or belongs to a different thread, the command returns a missing-turn error. Treat uncited text as private too.
+
 ### Resolve a follow-up
 
 In a named conversation, `followUp` asks the local model to identify a subject from your immediately preceding question. Enable it for one question at a time. For example, after storing a note with the Cedar ferry timetable, try the following with an installed model.
@@ -197,7 +209,7 @@ npm run loom:native -- history crossing
 With an English pronoun, Loom asks the selected local model to list possible subjects. That extra request contains only your previous question and this one. It never uses the generated answer as a source of names. Only named chat with a local chat model accepts this option.
 
 - One valid subject usually goes straight to search. **Check the returned `subject`**. A model can miss another person or object and guess wrong.
-- If the model offers multiple subjects, Loom asks you to choose. It also asks for confirmation of one suggestion when another capitalized word or an explicit alternative such as “or” remains. This English heuristic can flag a place or day needlessly and miss lowercase alternatives.
+- If the model offers multiple subjects, Loom asks you to choose. It also asks for confirmation of one suggestion when another capitalized word or an explicit alternative such as “or” remains. This English heuristic checks for nearby alternatives such as “the coat and the hat”. It ignores weekday modifiers like “on Sunday” for capitalized names. It can still flag a place needlessly or miss a lowercase alternative.
 - A clarification returns a question, choices and the current thread head. An empty list means you should name the subject in a new question without `followUp`. No clarification runs an embedding, searches the archive or saves a turn. There is no pending request to clear.
 
 For example, after “Did Ruby meet Ewa at the summit?”, “Which language does she speak?” might produce the following response.
@@ -212,9 +224,19 @@ If you meant Ewa, repeat the question using the returned head and the exact name
 npm run loom:native -- chat travel 'Which language does she speak?' '{"chatModel":"qwen3.5:9b-q4_K_M","followUp":{"head":12,"subject":"Ewa"}}'
 ```
 
-You can also supply an exact whole phrase from your immediately preceding question directly. You are free to correct an incomplete list. The CLI checks the thread head and phrase before it calls a model. If the conversation changed, review the latest turn and ask again. A choice can survive a service restart. It does not carry over automatically to a third question.
+You can also supply an exact whole phrase from your immediately preceding question directly. You are free to correct an incomplete list. The CLI checks the thread head and phrase before it calls a model. If the conversation changed, review the latest turn and ask again. An explicit choice saves `subject_confirmed: true`. Automatic selections stay unconfirmed.
 
 Loom uses “Ewa: Which language does she speak?” for keyword search, optional embedding, drafting and review. The Zig service checks the prior question and repeats the search under the write lock. It saves the subject separately from your original wording. Only current sources can support an answer. See the [clarification comparison](retrieval.md#clarifying-questions).
+
+### Continue a confirmed subject
+
+To keep asking about Ewa without typing the name again, use the `id` of the turn that saved your choice as `head`. If that ID was 13, the next question could be the following.
+
+```sh
+npm run loom:native -- chat travel 'Where does she work?' '{"chatModel":"qwen3.5:9b-q4_K_M","followUp":{"head":13,"continue":true}}'
+```
+
+Use the new reply's ID each time. This explicitly reuses the last confirmed subject without a model selection step, including after restart, restore or a model change. It still searches the archive for current evidence. To change topics, omit `followUp`. Loom won't skip over an intervening turn, continue an automatic guess or accept an outdated head. A plain `followUp: true` still considers only the last question.
 
 ## Local embeddings
 
@@ -292,7 +314,8 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
 | POST `/threads/list` | Owner only. Names, latest turn IDs and counts after the optional exclusive name `after`. |
 | POST `/threads/history` | Owner only. Accepts `thread` and optional exclusive `beforeId`. Returns the current `head` (0 for an empty thread), `total`, `turns` and `next`. |
-| POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs`, optional `embedding` and optional `subject` with a chat model. The subject must be a literal span of up to 128 UTF-8 bytes from the preceding question. Replays a five-hit search including that subject. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
+| POST `/threads/evidence` | Owner only. Accepts `thread` and a positive numeric `turnId`. Returns `thread`, `id` and ordered `passages` or 404 for a missing turn in that thread. |
+| POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs`, optional `embedding` and optional `subject` with a chat model. The subject must be a literal span of up to 128 UTF-8 bytes from the preceding question or the identical confirmed subject on the current head. Set `subject_confirmed` to true only for an explicit owner choice or continuation. The default is false. Replays a five-hit search including that subject. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
 | POST `/threads/forget` | Owner only. Requires `thread` and matching `head`. Returns the number of turns deleted. |
 | POST `/embeddings/pending` | Accepts a model name in `model`. Returns up to 16 passages missing an embedding for that model. |
 | POST `/embeddings` | Indexes a `source_id`, `ordinal`, `model` and `vector`. Use `embedding FILE` to supply the same JSON via the CLI. |
