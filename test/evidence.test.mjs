@@ -147,6 +147,9 @@ test("invented or truncated numbers are withheld before model review", async (t)
   for (const [key, raw] of [
     ["torch", torch],
     ["kit", kit],
+    ["ribbon", "The ribbon is .5 metres wide."],
+    ["thread", "Thread length is ,8 metres."],
+    ["code", "The locker code is 0072."],
   ])
     await api("/sources", { kind: "note", key, raw });
   for (const [message, answer, quote] of [
@@ -161,6 +164,9 @@ test("invented or truncated numbers are withheld before model review", async (t)
     ["What voltage is the kit rated at?", "5 volts", kit],
     ["What voltage is the kit rated at?", "-1.5 volts", kit],
     ["What voltage is the kit rated at?", "５ volts", kit],
+    ["How wide is the ribbon?", "5 metres", "5 metres"],
+    ["What is the thread length?", "8 metres", ",8 metres"],
+    ["What is the locker code?", "72", "72"],
   ]) {
     const { hits } = await api("/search", { q: message, limit: 5 });
     const number = hits.findIndex((h) => h.body.includes(quote)) + 1;
@@ -173,6 +179,14 @@ test("invented or truncated numbers are withheld before model review", async (t)
     assert.deepEqual(result.citations, []);
     assert.equal(calls.length, before + 1);
   }
+});
+
+test("a leading decimal point is part of the quoted number", async (t) => {
+  const { api, ask, queue } = await fixture(t);
+  const raw = "The ribbon is .5 metres wide.";
+  await api("/sources", { kind: "note", key: "ribbon", raw });
+  queue.push(candidate(".5 metres", raw), { supported: true });
+  assert.equal((await ask("How wide is the ribbon?")).status, "answered");
 });
 
 test("numbers from separate exact quotes still require a positive review", async (t) => {

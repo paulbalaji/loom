@@ -129,7 +129,7 @@ function parse(text: string): unknown {
 
 // Require literal evidence for digits. The reviewer still needs to check
 // units, what a number refers to, and claims written entirely in words.
-const numberToken = /(?:(?<!\p{Nd})[+−-])?\p{Nd}+(?:[.,]\p{Nd}+)*/gu;
+const numberToken = /(?:(?<!\p{Nd})[+−-])?[.,]?\p{Nd}+(?:[.,]\p{Nd}+)*/gu;
 
 // A proposal is unreviewed. Only answer() may return it to the caller.
 export async function propose(
