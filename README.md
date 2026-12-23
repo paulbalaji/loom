@@ -1,0 +1,91 @@
+# Loom
+
+Loom is a single-owner memory service for personal records. Import an original once, search it by text, person or time, and follow a citation back to the exact version that supplied it. Chat models and interfaces can change without rebuilding the archive.
+
+**Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Backup, deletion and recovery are [open work](https://github.com/paulbalaji/loom/issues/1).
+
+## Try it
+
+Use Node 24 or newer. From the repository root, run these commands and accept the local migration prompt.
+
+```sh
+npm ci
+npm run setup
+npm run dev
+```
+
+In a second terminal, save a note and ask about it.
+
+```sh
+npm run loom -- remember ticket 'The copper telescope is in locker 42.'
+npm run loom -- ask 'Where is the telescope?'
+npm run loom -- search telescope '{"kind":"note"}'
+```
+
+The default answer quotes the matching passage. Each citation contains a `source_id` and zero-based passage `ordinal`. Run `npm run loom -- source <source_id>` to retrieve the original. Stop and restart the Worker to verify persistence.
+
+Setup creates two random credentials in a gitignored `.dev.vars` and preserves existing files. The CLI connects to `127.0.0.1:8787`. Keep this port local. Data lives under `.wrangler/state`. Store import files outside the checkout or in the ignored `private/` directory. CLI arguments may remain in shell history.
+
+## Import and retrieve
+
+```sh
+npm run loom -- import document private/notes.md '{"key":"trip/notes","entities":["Ada"]}'
+npm run loom -- import email private/message.eml
+npm run loom -- import calendar private/events.ics
+npm run loom -- import whatsapp private/export.txt '{"dateOrder":"DMY","offset":"+01:00"}'
+npm run loom -- identity ada@example.test Ada
+npm run loom -- search '' '{"entity":"ada@example.test","from":"2025-02-14T00:00:00Z","until":"2025-02-15T00:00:00Z"}'
+```
+
+Use a stable, unique key within each kind. File imports default to the basename. Changing content under the same key replaces the whole visible version. Old originals remain readable by ID. An identical replay has no effect, even after replacement. For a deliberate reversion, include a new observation time in `at`.
+
+- Text, Markdown, notes and `silvergrain` accept UTF-8 text and optional `title`, `at`, `until` and `entities`. Silvergrain is a text input shape for a future adapter.
+- Email accepts a single UTF-8 MIME message. Attachments remain in the original. Calendar accepts non-recurring VEVENTs with UTC times, embedded zones or all-day dates. Expand recurrence before importing.
+- WhatsApp accepts common bracketed and unbracketed slash or dot dates and multiline text. Supply `DMY` or `MDY` and the actual offset. Split at daylight saving changes and use distinct keys. Two-digit years mean 2000 through 2099.
+- Split large files into uniquely keyed pieces. Limits include 1 MiB of request JSON, 500,000 UTF-16 code units of raw text, 2,000 passages and 1.5 MB of extracted JSON per import.
+
+Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exclusive), `asOf` and `limit` (1 to 20). Event times use ISO 8601 with a zone. `asOf` selects the version visible at an earlier ingestion time. Identity mappings apply at query time, including to historical searches. Only link aliases you have confirmed.
+
+## Chat and semantic search
+
+The default `extract` provider works offline. Owner messages become searchable across threads. Answers are stored separately with their supporting passage references. Threads select recent conversation history and share the same memory. Review generated answers against the citations.
+
+- For local generation, set `OLLAMA_CHAT_MODEL` in `.dev.vars` to an installed local [Ollama model](https://docs.ollama.com/api/chat). Restart the Worker and run `npm run loom -- ask 'Where is the telescope?' '{"provider":"ollama","thread":"trip"}'`.
+- For semantic search, set `OLLAMA_EMBED_MODEL` to a local [embedding model](https://docs.ollama.com/api/embed). The local runtime uses port 11434 on loopback. Run `npm run loom -- tick` until it reports zero indexed. Enabling this processes all current passages and text queries. Search falls back to full text if embeddings fail.
+- To use [Anthropic](https://platform.claude.com/docs/en/api/messages/create), set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` and select `"provider":"anthropic"` per request. This sends the question, up to five retrieved passages and up to four previous turns in that thread to Anthropic. Leave it disabled for local-only use.
+
+## Reminders and actions
+
+```sh
+npm run loom -- remind 2030-05-01T09:00:00Z 'Collect telescope'
+npm run loom -- inbox
+npm run loom -- watch
+```
+
+`watch` polls every minute, prints newly seen inbox items to that terminal and processes an embedding batch. The local development server needs this loop or manual ticks for periodic work. Reading the inbox also checks due reminders. Use `ack <id>` to dismiss one. A restart can show unacknowledged reminders again.
+
+The optional WhatsApp adapter accepts signed owner texts, produces a draft using local retrieval or Ollama, and waits for `approve <id>` before sending. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
+
+## Other clients
+
+Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes require `Content-Type: application/json`. The separate `LOOM_READ_TOKEN` only authorizes `POST /search`. Keep both secret. Search alone can disclose the entire indexed archive.
+
+| Route | Input |
+| --- | --- |
+| POST /sources | `{kind,key,raw,...metadata}` |
+| GET /sources/:id | Original and version metadata |
+| POST /search | Search fields above, or `{}` for recent passages |
+| POST /chat | `{message,thread?,provider?}` |
+| POST /identity | `{entity,aliases}` |
+| POST /reminders | `{body,due}` |
+| POST /tick | `{}` |
+| GET /inbox | Outstanding reminders and reply drafts |
+| POST /ack, POST /approve | `{id}` for a reminder or draft respectively |
+
+For MCP, configure a trusted stdio client with command `node` and argument `/absolute/path/to/loom/scripts/mcp.mjs`. The Worker must be running. The server exposes only `search_memory`. The client may forward results to its own model provider. For isolation, pass only the read token via the environment and run the adapter without filesystem access to owner credentials or the database.
+
+## Development
+
+Run `npm run check`, `npm test` and `npm run build`. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
+
+[Architecture and trade-offs](docs/architecture.md) · [Project issues](https://github.com/paulbalaji/loom/issues) · [MIT license](LICENSE)

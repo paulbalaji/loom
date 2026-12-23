@@ -1,0 +1,164 @@
+import { z } from "zod";
+import { converse } from "./chat";
+import { indexBatch, ingest, now, original, search } from "./memory";
+import {
+  chatInput,
+  Failure,
+  input,
+  instant,
+  label,
+  normalize,
+  searchInput,
+  type Env,
+} from "./types";
+import { approve, webhook } from "./whatsapp";
+
+function json(value: unknown, status = 200) {
+  return Response.json(value, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+async function read(req: Request) {
+  const reader = req.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const data = new Uint8Array(1024 * 1024);
+  let offset = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (offset + value.byteLength > data.length) {
+      await reader.cancel();
+      throw new Failure(413, "Request exceeds 1 MiB");
+    }
+    data.set(value, offset);
+    offset += value.byteLength;
+  }
+  return data.subarray(0, offset);
+}
+
+async function due(env: Env) {
+  const date = now();
+  await env.DB.prepare(
+    "UPDATE reminders SET ready_at=? WHERE ready_at IS NULL AND due<=?",
+  )
+    .bind(date, date)
+    .run();
+}
+
+async function tick(env: Env) {
+  await due(env);
+  const indexed = await indexBatch(env);
+  return { indexed };
+}
+
+async function route(req: Request, env: Env) {
+  const path = new URL(req.url).pathname;
+  const method = req.method;
+  if (path === "/whatsapp") return webhook(req, env, await read(req));
+  const bearer = req.headers.get("authorization");
+  const valid = (token?: string) =>
+    token && token.length >= 32 && bearer === "Bearer " + token;
+  const reader = valid(env.LOOM_READ_TOKEN);
+  if (
+    !valid(env.LOOM_TOKEN) &&
+    !(reader && path === "/search" && method === "POST")
+  ) {
+    throw new Failure(401, "Unauthorized");
+  }
+  if (method === "GET") {
+    if (/^\/sources\/[a-f0-9]{64}$/.test(path))
+      return json(await original(env, path.slice(9)));
+    if (path === "/inbox") {
+      await due(env);
+      const [reminders, replies] = await env.DB.batch([
+        env.DB.prepare(
+          "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
+        ),
+        env.DB.prepare(
+          "SELECT * FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
+        ).bind(now()),
+      ]);
+      return json({ reminders: reminders!.results, replies: replies!.results });
+    }
+  }
+  if (method !== "POST") throw new Failure(404, "Not found");
+  if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
+    throw new Failure(415, "Expected JSON");
+  const data: unknown = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(await read(req)),
+  );
+  switch (path) {
+    case "/sources":
+      return json(await ingest(env, input.parse(data)));
+    case "/search":
+      return json(await search(env, searchInput.parse(data)));
+    case "/chat":
+      return json(await converse(env, chatInput.parse(data)));
+    case "/identity": {
+      const { entity, aliases } = z
+        .strictObject({ entity: label, aliases: z.array(label).min(1).max(30) })
+        .parse(data);
+      const canonical = normalize(entity);
+      const names = [...new Set([canonical, ...aliases.map(normalize)])];
+      await env.DB.batch(
+        names.map((name) =>
+          env.DB.prepare(
+            "INSERT INTO identities VALUES(?,?) ON CONFLICT(alias) DO UPDATE SET entity=excluded.entity",
+          ).bind(name, canonical),
+        ),
+      );
+      return json({ entity: canonical, aliases: names });
+    }
+    case "/reminders": {
+      const { due, body } = z
+        .strictObject({
+          due: instant,
+          body: z.string().trim().min(1).max(2000),
+        })
+        .parse(data);
+      const id = crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO reminders(id,due,body) VALUES(?,?,?)")
+        .bind(id, due, body)
+        .run();
+      return json({ id, due, body });
+    }
+    case "/ack": {
+      const { id } = z.strictObject({ id: z.uuid() }).parse(data);
+      const change = await env.DB.prepare(
+        "UPDATE reminders SET acknowledged_at=? WHERE id=? AND ready_at IS NOT NULL AND acknowledged_at IS NULL",
+      )
+        .bind(now(), id)
+        .run();
+      return json({ acknowledged: change.meta.changes === 1 });
+    }
+    case "/approve": {
+      const { id } = z
+        .strictObject({ id: z.string().regex(/^[0-9a-f]{64}$/) })
+        .parse(data);
+      return json(await approve(env, id));
+    }
+    case "/tick":
+      return json(await tick(env));
+    default:
+      throw new Failure(404, "Not found");
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    try {
+      return await route(req, env);
+    } catch (error) {
+      if (error instanceof Failure)
+        return json({ error: error.message }, error.status);
+      if (error instanceof z.ZodError || error instanceof SyntaxError)
+        return json({ error: "Invalid request" }, 400);
+      return json({ error: "Operation failed" }, 500);
+    }
+  },
+  async scheduled(_controller, env) {
+    await tick(env);
+  },
+} satisfies ExportedHandler<Env>;

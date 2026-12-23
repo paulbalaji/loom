@@ -1,0 +1,25 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+
+export function client(key) {
+  const token =
+    process.env[key] ??
+    parseEnv(readFileSync(new URL("../.dev.vars", import.meta.url), "utf8"))[
+      key
+    ];
+  if (!token) throw new Error("Run npm run setup first");
+  return async (path, data) => {
+    const response = await fetch("http://127.0.0.1:8787" + path, {
+      method: data === undefined ? "GET" : "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + token,
+      },
+      body: JSON.stringify(data),
+      redirect: "error",
+    });
+    const value = await response.json();
+    if (!response.ok) throw new Error(value.error ?? "Request failed");
+    return value;
+  };
+}
