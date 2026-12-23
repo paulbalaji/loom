@@ -1,3 +1,4 @@
+import { syncCheck, syncStatus, syncPage } from "./sync";
 import { z } from "zod";
 import { converse } from "./chat";
 import { proposeClaim, reviewClaim, searchClaims } from "./claims";
@@ -22,17 +23,17 @@ function json(value: unknown, status = 200) {
   });
 }
 
-async function read(req: Request) {
+async function read(req: Request, limit = 1) {
   const reader = req.body?.getReader();
   if (!reader) return new Uint8Array();
-  const data = new Uint8Array(1024 * 1024);
+  const data = new Uint8Array(limit * 1024 * 1024);
   let offset = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     if (offset + value.byteLength > data.length) {
       await reader.cancel();
-      throw new Failure(413, "Request exceeds 1 MiB");
+      throw new Failure(413, `Request exceeds ${limit} MiB`);
     }
     data.set(value, offset);
     offset += value.byteLength;
@@ -89,9 +90,17 @@ async function route(req: Request, env: Env) {
   if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
     throw new Failure(415, "Expected JSON");
   const data: unknown = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(await read(req)),
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      await read(req, path === "/sync/page" ? 10 : 1),
+    ),
   );
   switch (path) {
+    case "/sync/status":
+      return json(await syncStatus(env, data));
+    case "/sync/check":
+      return json(await syncCheck(env, data));
+    case "/sync/page":
+      return json(await syncPage(env, data));
     case "/claims":
       return json(await proposeClaim(env, data));
     case "/claims/review":

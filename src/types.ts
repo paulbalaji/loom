@@ -45,6 +45,7 @@ export const normalize = (s: string) =>
 export const input = z.strictObject({
   kind,
   key: label,
+  format: z.literal("google-event").optional(),
   raw: z
     .string()
     .min(1)

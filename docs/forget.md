@@ -22,6 +22,8 @@ For new model calls, Loom records which earlier turns it supplied as context. De
 
 The owner's question stays searchable as an independent chat source until you forget that chat key. This operation cannot identify copies in legacy answers based only on untracked history, independently imported files, aliases or reminders. It cannot recall sent messages, clear external model history, erase old backups or guarantee physical disk sanitization. A restore from an older backup or a fresh import can bring the data back. Review backup retention separately.
 
+For [synced records](sync.md), Loom retains the service and digests of the account and provider item IDs to prevent later scans from restoring the same item. New backups keep these exclusions. Forgetting a record in Loom never changes the original at Google. Pause sync before confirming deletion.
+
 ## Interrupted deletion
 
 One D1 write removes the searchable data and records digests for R2 cleanup. A failed cleanup can leave original objects in R2. HTTP 503 means you should retry the same confirmation. Preview again with the same kind and key to recover a lost confirmation. While `pending` is true, finish cleanup before backing up. A crashed request may hold the cleanup claim for up to five minutes. A successful retry reports `deleted: true`.

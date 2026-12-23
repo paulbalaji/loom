@@ -1,3 +1,4 @@
+import { googleEvent } from "./google-calendar";
 import ICAL from "ical.js";
 import PostalMime from "postal-mime";
 import { Failure, instant, normalize, type Source } from "./types";
@@ -122,7 +123,10 @@ export async function passages(source: Source, recorded: string) {
         rows = await email(source, starts);
         break;
       case "calendar":
-        rows = calendar(source);
+        rows =
+          source.format === "google-event"
+            ? googleEvent(source)
+            : calendar(source);
         break;
       case "whatsapp":
         rows = whatsapp(source);

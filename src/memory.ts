@@ -22,7 +22,28 @@ export async function digest(data: string) {
 }
 
 export async function ingest(env: Env, source: Source) {
-  const blob = JSON.stringify(source);
+  if (source.key.startsWith("loom-sync:"))
+    throw new Failure(400, "Reserved key");
+  const plan = await prepareImport(env, source);
+  if (!plan.writes.length)
+    return { id: plan.id, inserted: false, passages: plan.passages };
+  await env.ORIGINALS.put(plan.id, plan.blob, {
+    onlyIf: { etagDoesNotMatch: "*" },
+  });
+  const [, insert] = await env.DB.batch(plan.writes);
+  return {
+    id: plan.id,
+    inserted: insert!.meta.changes === 1,
+    passages: plan.passages,
+  };
+}
+
+export async function prepareImport(
+  env: Env,
+  source: Source,
+  observation?: string,
+) {
+  const blob = JSON.stringify({ ...source, observation });
   const id = await digest(blob);
   const db = env.DB;
   // Do not recreate an object while the owner is erasing a previous import.
@@ -35,15 +56,13 @@ export async function ingest(env: Env, source: Source) {
     .bind(id, id)
     .first<{ pending: number; indexed: number }>();
   if (state?.pending) throw new Failure(409, "Original pending deletion");
-  if (state?.indexed) return { id, inserted: false, passages: state.indexed };
+  if (state?.indexed) return { id, blob, writes: [], passages: state.indexed };
   const chunks = await passages(source, now());
   const rows = JSON.stringify(chunks);
   if (new TextEncoder().encode(rows).length > 1_500_000)
     throw new Failure(413, "Split into smaller imports");
-  // Preserve the original envelope first. A retry uses the same object key.
-  await env.ORIGINALS.put(id, blob, { onlyIf: { etagDoesNotMatch: "*" } });
   const recorded = now();
-  const [, insert] = await db.batch([
+  const writes = [
     db
       .prepare(
         "UPDATE sources SET superseded_at=? WHERE kind=? AND source_key=? AND superseded_at IS NULL AND NOT EXISTS (SELECT 1 FROM sources WHERE id=?)",
@@ -59,8 +78,8 @@ export async function ingest(env: Env, source: Source) {
         "INSERT INTO passages(source_id,ordinal,title,body,entities,starts,ends) SELECT ?,key,json_extract(value,'$.title'),json_extract(value,'$.body'),json_extract(value,'$.entities'),json_extract(value,'$.starts'),json_extract(value,'$.ends') FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM passages WHERE source_id=?)",
       )
       .bind(id, rows, id),
-  ]);
-  return { id, inserted: insert!.meta.changes === 1, passages: chunks.length };
+  ];
+  return { id, blob, writes, passages: chunks.length };
 }
 
 export async function original(env: Env, id: string) {

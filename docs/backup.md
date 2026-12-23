@@ -12,7 +12,7 @@ node scripts/backup.mjs key "$LOOM_BACKUP_KEY_FILE"
 node scripts/backup.mjs create /path/to/backup.loom
 ```
 
-Protect the key and keep a recoverable copy separate from the archive. Anyone with both can read the archive. Losing the key makes recovery impossible. The key is 32 random bytes. Version 2 adds the claim ledger. Restoring a version 1 archive starts with no claims. Both versions use [Node's AES-256-GCM](https://nodejs.org/docs/latest-v24.x/api/crypto.html#class-cipheriv) with a fresh 12-byte nonce, an authenticated version header and a 16-byte tag. Both files request owner-only permissions.
+Protect the key and keep a recoverable copy separate from the archive. Anyone with both can read the archive. Losing the key makes recovery impossible. The key is 32 random bytes. All versions use [Node's AES-256-GCM](https://nodejs.org/docs/latest-v24.x/api/crypto.html#class-cipheriv) with a fresh 12-byte nonce, an authenticated version header and a 16-byte tag. Both files request owner-only permissions.
 
 ## Restore
 
@@ -29,6 +29,12 @@ npm run dev
 The command authenticates the archive before writing data. It applies local migrations in a temporary directory, imports the records, checks original digests and citation targets, then moves the verified state into place. An interrupted restore can leave readable files under `.wrangler/restore-*`. Inspect and remove only that interrupted restore's directory before retrying.
 
 From another terminal, search for a known passage and use `npm run loom -- source <source_id>` to compare the original. Check `npm run loom -- inbox`. A restored reminder may reappear. Unsent replies require manual reconciliation because a message might have been sent after the backup. New local credentials come from setup. Reconfigure optional integrations separately.
+
+## Sync after restore
+
+Version 3 saves the exclusion list for erased provider items. Each key contains the provider name and digests of the account and item IDs. After restore, a new scan of the same account skips those items. Earlier archives have no exclusions. Version 2 includes the claim ledger, while version 1 restores with no claims.
+
+Sync does not resume automatically. The archive keeps the account digest and calendar window to prevent a different account or time range from replacing restored data. It omits cursors and scan progress. Explicitly start a new full sync for each provider. If the backup predates an erasure, repeat that erasure before syncing. A newer deletion cannot change an older backup.
 
 ## Scope and retention
 

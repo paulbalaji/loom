@@ -48,6 +48,10 @@ Use a stable, unique key within each kind. File imports default to the basename.
 
 Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exclusive), `asOf` and `limit` (1 to 20). Event times use ISO 8601 with a zone. `asOf` selects the version visible at an earlier ingestion time. Identity mappings apply at query time, including to historical searches. Only link aliases you have confirmed.
 
+## Read-only sync
+
+The [local sync prototype](docs/sync.md) imports one page at a time from Gmail or a primary Google Calendar. Each service needs a separate, short-lived read-only token. Sync is off by default. Synthetic tests cover interruptions, cancellations, replay and erasure. Large messages can still block a page.
+
 ## Review claims
 
 Use the owner-only [claims ledger](docs/claims.md) to submit an interpretation of a specific passage, compare it with the original, and approve, correct or reject it. Query earlier decisions with `asOf`. Review keeps conflicting proposals and revision history separate from raw search, chat and MCP.
@@ -92,6 +96,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 
 | Route | Input |
 | --- | --- |
+| POST /sync/status, /sync/check, /sync/page | Owner-only [sync protocol](docs/sync.md) used by the CLI |
 | POST /sources | `{kind,key,raw,...metadata}` |
 | GET /sources/:id | Original and version metadata |
 | POST /forget | Preview with `{kind,key}`, confirm with `{kind,key,confirm}` |

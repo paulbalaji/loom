@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { createTestWorker } from "./worker.mjs";
 
-test("offline encrypted restore preserves citations, originals and aliases", async (t) => {
+test("offline restore preserves memory and sync exclusions but resets sync progress", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "loom-restore-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const src = join(dir, "src"),
@@ -54,6 +54,16 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     return result.stderr;
   }
   const store = await worker(src, true);
+  const excluded = `loom-sync:gmail:${"a".repeat(64)}:${"b".repeat(64)}`;
+  const calendar = {
+    service: "calendar",
+    account: "a".repeat(64),
+    restart: false,
+    bounds: {
+      from: "2026-01-01T00:00:00.000Z",
+      until: "2027-01-01T00:00:00.000Z",
+    },
+  };
   const note = {
     kind: "note",
     key: "ferry",
@@ -64,6 +74,21 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
   try {
     first = await store.api("/sources", note);
     second = await store.api("/sources", { ...note, raw: "Lochside pier 5" });
+    await store.db
+      .prepare("INSERT INTO sync_exclusions(source_key) VALUES (?)")
+      .bind(excluded)
+      .run();
+    await store.api("/sync/page", {
+      ...calendar,
+      ticket: null,
+      cursor: { pageToken: "temporary" },
+      more: true,
+      changes: [],
+    });
+    await store.db
+      .prepare("UPDATE sources SET seen_in='scan' WHERE id=?")
+      .bind(second.id)
+      .run();
     claim = await store.api("/claims", {
       source_id: second.id,
       ordinal: 0,
@@ -105,6 +130,8 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
   command("create", archive);
   command("create", archive, 1);
   const bytes = readFileSync(archive);
+  assert.equal(bytes.subarray(0, 5).toString(), "LOOM\x03");
+  assert.equal(bytes.includes(excluded), false);
   assert.equal(bytes.includes("Lochside"), false);
   const wrong = join(dir, "wrong");
   command("key", wrong);
@@ -118,6 +145,40 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
   command("restore", archive, 1);
   const restored = await worker(dst, false);
   try {
+    assert.equal(
+      await restored.db
+        .prepare("SELECT source_key FROM sync_exclusions")
+        .first("source_key"),
+      excluded,
+    );
+    const status = await restored.api("/sync/status", calendar);
+    assert.equal(status.cursor, null);
+    await restored.api(
+      "/sync/status",
+      {
+        ...calendar,
+        bounds: { ...calendar.bounds, until: "2028-01-01T00:00:00Z" },
+      },
+      409,
+    );
+    await restored.api("/sync/page", {
+      ...calendar,
+      ticket: status.ticket,
+      cursor: { pageToken: "new" },
+      more: true,
+      changes: [],
+    });
+    assert.ok(
+      await restored.db
+        .prepare("SELECT snapshot FROM sync_state")
+        .first("snapshot"),
+    );
+    assert.equal(
+      await restored.db
+        .prepare("SELECT 1 FROM sources WHERE seen_in IS NOT NULL")
+        .first(),
+      null,
+    );
     assert.equal(
       (await restored.api("/sources/" + first.id)).original.raw,
       note.raw,

@@ -19,14 +19,17 @@ import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
 
 const state = resolve(".wrangler/state");
-const version = Buffer.from("LOOM\x02");
-const legacy = Buffer.from("LOOM\x01");
+const version = Buffer.from("LOOM\x03");
+const v2 = Buffer.from("LOOM\x02");
+const v1 = Buffer.from("LOOM\x01");
 const exclusive = { flag: "wx", mode: 0o600 };
 class BackupError extends Error {}
 
 // Keep passage IDs and ordinals stable for citations. Rebuild FTS via the
 // normal triggers and let the configured model regenerate embeddings.
 const tables = {
+  sync_state: "service,account,bounds",
+  sync_exclusions: "source_key",
   sources: "id,kind,source_key,recorded_at,superseded_at",
   passages: "id,source_id,ordinal,title,body,entities,starts,ends",
   claims:
@@ -54,7 +57,7 @@ function seal(snapshot, key) {
 
 function open(bytes, key) {
   const header = bytes.subarray(0, version.length);
-  if (!header.equals(version) && !header.equals(legacy))
+  if (!header.equals(version) && !header.equals(v2) && !header.equals(v1))
     throw new BackupError("Unsupported archive version.");
   const start = version.length + 12;
   const cipher = createDecipheriv(
@@ -72,7 +75,11 @@ function open(bytes, key) {
         cipher.final(),
       ]).toString(),
     );
-    if (header.equals(legacy)) archive.rows.claims = [];
+    if (header.equals(v1)) archive.rows.claims = [];
+    if (!header.equals(version)) {
+      archive.rows.sync_exclusions = [];
+      archive.rows.sync_state = [];
+    }
     return archive;
   } catch {
     throw new BackupError("Archive damaged or incorrect key.");
@@ -165,10 +172,12 @@ async function restore({ rows, originals }) {
       }
       for (const [name, columns] of Object.entries(tables)) {
         const fields = columns.split(",");
+        if (name === "sync_state") fields.push("ticket");
         const insert = DB.prepare(
-          `INSERT INTO ${name} (${columns}) VALUES (${fields.map(() => "?")})`,
+          `INSERT INTO ${name} (${fields.join(",")}) VALUES (${fields.map(() => "?")})`,
         );
         for (const row of rows[name]) {
+          if (name === "sync_state") row.ticket = crypto.randomUUID();
           // A send may have completed after the snapshot. Require reconciliation.
           if (name === "replies" && row.state !== "sent") row.state = "unknown";
           await insert.bind(...fields.map((field) => row[field])).run();
