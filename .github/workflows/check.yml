@@ -21,3 +21,4 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx wrangler deploy --dry-run --config website/wrangler.jsonc
+      - run: npx wrangler deploy --dry-run --config website/redirect.jsonc
