@@ -60,7 +60,7 @@ Use the owner-only [claims ledger](docs/claims.md) to submit an interpretation o
 
 Stop all writers before creating an [encrypted offline backup](docs/backup.md). Test the restore in a fresh checkout. The archive excludes credentials and cached embeddings. Local working data is still readable on disk.
 
-To preview deleting all revisions of the example note and its dependent answers, run `npm run loom -- forget note ticket`. Review the counts before repeating with the returned confirmation. Independent questions and backups remain. See [deletion scope and retries](docs/forget.md).
+To preview deleting all revisions of the example note and its dependent answers, run `npm run loom -- forget note ticket`. Review the counts before repeating with the returned confirmation. Independent questions and backups remain. See [deletion scope and retries](docs/forget.md). If an import was interrupted before its database commit, [preview unreferenced originals offline](docs/reconcile.md). Removal requires a separate confirmation.
 
 ## Chat and semantic search
 

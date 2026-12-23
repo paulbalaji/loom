@@ -28,4 +28,4 @@ For [synced records](sync.md), Loom retains the service and digests of the accou
 
 One D1 write removes the searchable data and records digests for R2 cleanup. A failed cleanup can leave original objects in R2. HTTP 503 means you should retry the same confirmation. Preview again with the same kind and key to recover a lost confirmation. While `pending` is true, finish cleanup before backing up. A crashed request may hold the cleanup claim for up to five minutes. A successful retry reports `deleted: true`.
 
-Keep concurrent writers paused until cleanup succeeds. D1 and R2 have separate transactions. An interrupted import can also leave an unindexed object with no source record for this operation to locate.
+Keep concurrent writers paused until cleanup succeeds. D1 and R2 have separate transactions. An interrupted import can also leave an unindexed object with no source record for this operation to locate. Use the [offline reconciliation preview](reconcile.md) to check for these objects separately.

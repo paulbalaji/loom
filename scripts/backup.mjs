@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getPlatformProxy } from "wrangler";
+import { exclusiveLocal, local, LocalBusy } from "./local.mjs";
 
 const state = resolve(".wrangler/state");
 const version = Buffer.from("LOOM\x03");
@@ -83,20 +83,6 @@ function open(bytes, key) {
     return archive;
   } catch {
     throw new BackupError("Archive damaged or incorrect key.");
-  }
-}
-
-async function local(path, action) {
-  const proxy = await getPlatformProxy({
-    configPath: "wrangler.jsonc",
-    persist: { path: join(path, "v3") },
-    remoteBindings: false,
-    envFiles: [],
-  });
-  try {
-    return await action(proxy.env);
-  } finally {
-    await proxy.dispose();
   }
 }
 
@@ -207,16 +193,16 @@ try {
     if (action === "create") {
       if (!lstatSync(state, { throwIfNoEntry: false })?.isDirectory())
         throw new BackupError("Missing local state.");
-      const data = await local(state, snapshot);
+      const data = await exclusiveLocal(() => local(state, snapshot));
       writeFileSync(file, seal(data, key), exclusive);
     } else {
-      await restore(open(readFileSync(file), key));
+      await exclusiveLocal(() => restore(open(readFileSync(file), key)));
     }
   }
   console.log("Completed", action);
 } catch (error) {
   console.error(
-    error instanceof BackupError
+    error instanceof BackupError || error instanceof LocalBusy
       ? error.message
       : "Backup command failed. Check file paths, permissions and migrations. See docs/backup.md.",
   );

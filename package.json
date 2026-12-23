@@ -8,7 +8,7 @@
   },
   "scripts": {
     "setup": "node scripts/setup.mjs && wrangler d1 migrations apply DB --local",
-    "dev": "wrangler dev --local --ip 127.0.0.1",
+    "dev": "node scripts/dev.mjs",
     "check": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "build": "wrangler deploy --dry-run --outdir dist",
