@@ -2,6 +2,7 @@ import { z } from "zod";
 import { cosine } from "./cosine";
 import { passages } from "./connectors";
 import { embed } from "./models";
+import { pack, unpack } from "./vectors";
 import {
   Failure,
   normalize,
@@ -144,7 +145,9 @@ async function semanticMatches(
       .all<{ id: number; embedding: string }>();
     if (!results.length && before === Number.MAX_SAFE_INTEGER) return;
     for (const row of results) {
-      const score = cosine(vector!, JSON.parse(row.embedding));
+      const stored = unpack(row.embedding, vector!.length);
+      if (!stored) continue;
+      const score = cosine(vector!, stored);
       if (score >= 0.5) best.push({ id: row.id, score });
     }
     // Stable sorting keeps the newest ID first on ties, even across pages.
@@ -271,7 +274,7 @@ export async function indexBatch(env: Env) {
   await env.DB.batch(
     rows.results.map((row, i) =>
       env.DB.prepare("UPDATE passages SET embedding=?,model=? WHERE id=?").bind(
-        JSON.stringify(vectors[i]),
+        pack(vectors[i]!),
         model,
         row.id,
       ),

@@ -51,3 +51,21 @@ A local comparison used the scale fixture with 768-dimensional vectors. The quer
 | p95 search latency (ms/query) | 16.18 | 18.31 |
 
 The run used an Apple M5 Pro, Node 26.13.1, Miniflare 5.20261217.1 and workerd 1.20261217.1. Four sequential blocks ran in before, paged, paged, before order. Each block discarded three warmups and timed ten local `POST /search` calls with `limit=3` and an intercepted embedding response. The timings include D1 reads and JSON decoding. They exclude real model inference and cloud latency. Larger archives may need a separate vector index to bound query time.
+
+## Packed Worker embeddings
+
+New index entries store little-endian Float64 values in base64 text with a `f64:` prefix. The Worker reads existing JSON arrays alongside packed entries. No rebuild or migration is required. Older JSON entries retain their original size until the model is reindexed. Malformed cached vectors and dimension mismatches are skipped. Backups continue to omit embeddings.
+
+On this Miniflare version a 768-dimensional D1 BLOB arrived as an array of 6,144 separate bytes. Rebuilding a typed array from that representation slowed local search. The Worker therefore uses text for transport. The [native SQLite experiment](native.md) can read packed BLOBs directly.
+
+| Metric for 640 passages | JSON (60165fc) | Packed text |
+| --- | ---: | ---: |
+| p50 search latency (ms/query) | 16.69 | 10.51 |
+| p95 search latency (ms/query) | 17.81 | 12.06 |
+| Stored embedding payload (bytes) | 9,580,908 | 5,245,440 |
+
+The median speedup was 1.59×. Payload size fell by 45.25% on this fixture. These byte counts exclude SQLite pages, full text, source records and originals. Short JSON vectors with many zeros can take less space than packed values.
+
+The comparison reused the 640-passage scale fixture and machine above, with the same 768-dimensional winner and distractor vectors. The Worker ran JSON, packed, packed and JSON in sequence. Each block cleared only the disposable fixture's embedding cache and indexed 40 batches of 16 through `POST /tick`. The benchmark discarded three warmups and measured ten calls to `POST /search` for “cycling” with a limit of three. It compared all returned hits and checked the internal top 50 separately outside the timed requests. Each side had 20 measured requests. Embedding responses were synthetic. This measures the local Worker route, including D1 transport and decoding. It excludes live inference and network latency.
+
+Run `node --test test/vectors.test.mjs test/scale.test.mjs` for mixed-format and visibility regressions.
