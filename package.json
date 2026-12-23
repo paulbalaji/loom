@@ -16,7 +16,7 @@
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "build": "wrangler deploy --dry-run --outdir dist",
     "build:service": "node scripts/native.mjs service",
-    "test:service": "npm run build:service && node --test test/service.mjs test/native-relationships.mjs test/native-whatsapp.mjs test/briefing.mjs test/native-schedule.mjs test/native-cli.mjs test/native-backup.mjs test/native-sync.mjs test/native-provider.mjs test/native-provider-retry.mjs test/native-semantic.mjs test/native-recovery.mjs test/native-index.mjs test/native-retrieval.mjs test/archive-native.mjs",
+    "test:service": "npm run build:service && node --test test/service.mjs test/native-relationships.mjs test/native-whatsapp.mjs test/briefing.mjs test/native-schedule.mjs test/native-cli.mjs test/native-backup.mjs test/native-sync.mjs test/native-provider.mjs test/native-provider-retry.mjs test/native-semantic.mjs test/native-recovery.mjs test/native-index.mjs test/native-retrieval.mjs test/archive-native.mjs test/bench-answers.mjs",
     "backup:native": "node scripts/native-backup.mjs",
     "bench:service": "npm run build:service && node scripts/bench-service.mjs",
     "dev:native": "node scripts/start-service.mjs",
