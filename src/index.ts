@@ -14,7 +14,7 @@ import {
   searchInput,
   type Env,
 } from "./types";
-import { approve, retryWhatsApp, webhook } from "./whatsapp";
+import { approve, queuedWhatsApp, retryWhatsApp, webhook } from "./whatsapp";
 
 function json(value: unknown, status = 200) {
   return Response.json(value, {
@@ -76,21 +76,31 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
       return json(await original(env, path.slice(9)));
     if (path === "/inbox") {
       await due(env);
-      const [reminders, replies, queued] = await env.DB.batch([
+      const [reminders, replies, queued] = await env.DB.batch<
+        Record<string, unknown>
+      >([
         env.DB.prepare(
           "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
         ),
         env.DB.prepare(
           "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
         ).bind(now()),
-        env.DB.prepare(
-          "SELECT id,attempts,available,expires FROM whatsapp_jobs WHERE expires>unixepoch() ORDER BY expires LIMIT 100",
-        ),
+        env.DB.prepare(queuedWhatsApp),
       ]);
+      const jobs = queued!.results;
       return json({
         reminders: reminders!.results,
         replies: replies!.results,
-        queued: queued!.results,
+        queue: {
+          total: jobs[0]?.total ?? 0,
+          exhausted: jobs[0]?.exhaustedCount ?? 0,
+        },
+        queued: jobs.map(({ id, attempts, available, expires }) => ({
+          id,
+          attempts,
+          available,
+          expires,
+        })),
       });
     }
   }
