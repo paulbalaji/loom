@@ -13,7 +13,7 @@ Start with one owner and a small archive. Keep a stable HTTP contract around ori
 | [Workers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) | Use locally | HTTP and the scheduled handler share a TypeScript implementation. A one-minute UTC cron is configured for a future deployment. |
 | [D1](https://developers.cloudflare.com/d1/sql-api/sql-statements/) | Use locally | SQLite FTS5 handles lexical queries. A [transactional batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) updates version visibility, inserts passages and runs index triggers. |
 | [R2](https://developers.cloudflare.com/r2/reference/consistency/) | Use locally | Strong read-after-write consistency lets Loom store an original before publishing its reference. Keep the bucket private. |
-| [Queues](https://developers.cloudflare.com/queues/reference/delivery-guarantees/) | Defer | Bounded imports run synchronously. When larger sync jobs need retries, send source IDs and deduplicate consumers because delivery can repeat. |
+| [Queues](https://developers.cloudflare.com/queues/reference/delivery-guarantees/) | Defer | D1 holds pending WhatsApp messages and lets the Worker commit each draft and remove its job in one transaction. Revisit Queues for larger imports. |
 | [Vectorize](https://developers.cloudflare.com/vectorize/reference/client-api/) | Benchmark only | The [synthetic comparison](retrieval.md#vectorize-comparison) found no hybrid recall gain. Filtering after a global top 100 can omit the only eligible passage. Keep local filter-first search and recheck candidate IDs against D1. |
 | [Durable Objects](https://developers.cloudflare.com/durable-objects/api/alarms/) | Defer | D1 conditional updates handle draft approval. Consider a per-owner coordinator for ordering or finer reminder timing. One alarm per object means scheduling the next due item and handling retries. |
 
@@ -38,15 +38,17 @@ Check [Meta's Business Solution Terms](https://www.whatsapp.com/legal/business-s
 - A successful HTTP response means the API accepted the request. Delivery receipts are pending work. An uncertain result remains `unknown` or `sending` for manual reconciliation. Do not resend automatically.
 - A future deployment should expose only the webhook route publicly and isolate the owner API behind private access. Keep verification query strings out of logs. See [channel validation](https://github.com/paulbalaji/loom/issues/4).
 
-### Repeated deliveries
+### Intake and retries
 
-Apply [migration 0008](../migrations/0008_whatsapp_inflight.sql) before starting the updated Worker, including its scheduled handler. For local development use `npm run setup`. The standalone Zig archive is unchanged.
+Stop incoming deliveries, let existing attempts finish and stop the old Worker and scheduler before applying [migration 0009](../migrations/0009_whatsapp_jobs.sql). It drops the temporary claims table. For local development use `npm run setup`. The standalone Zig archive is unchanged.
 
-Before searching, the Worker claims a digest of the owner thread and inbound message ID in D1. A different timestamp still identifies the same message. Other IDs can proceed independently. A duplicate checks for a committed turn immediately and after waits of 100, 200, 400 and 800 ms. If the turn is still missing it gets HTTP 503 so the delivery can be retried.
+For an eligible text, HTTP 200 means D1 accepted the work or already knows the message ID. The Worker saves the eligible messages in one transaction before starting retrieval. A failed batch returns an error so the sender can retry. Copies with different timestamps share a job. Once committed, the turn suppresses later copies until erased. Separate messages can finish out of order.
 
-The claim holds only the digest, a random attempt ID and a two-minute deadline. Model errors release it. After an interruption, another delivery can replace an expired claim and the scheduled tick clears abandoned ones. A retry after expiry can repeat inference. Only the current attempt can commit its source, passages, turn and pending draft together in D1. As with other imports, an interrupted write can leave an [unreferenced R2 object](reconcile.md).
+The pending row contains readable text, the provider ID and timing data. It stays out of search and model history. The Worker starts up to four new jobs per request with [waitUntil](https://developers.cloudflare.com/workers/runtime-apis/context/). Background HTTP work can be cancelled 30 seconds after the response. The minute schedule or `npm run loom -- tick` processes up to four due jobs, including interrupted attempts after their two-minute leases expire. Locally, run `npm run loom -- watch` for regular ticks. Retries require the webhook to be enabled with the original owner, phone ID and Ollama model names.
 
-In-flight claims stay out of backups. A committed turn suppresses later copies until it is erased. Reprocessing an erased turn requires fresh approval for any new draft.
+A failed attempt waits at least 1, 2, 4 or 8 minutes before retrying. After five attempts Loom stops trying. Check `npm run loom -- inbox` for up to 100 unexpired jobs in `queued`. Each shows its message ID, attempt count, availability and expiry in Unix seconds. A tick removes expired jobs after any active lease ends, even with WhatsApp disabled. Until a tick runs, expired text may remain on disk. The 23-hour window for both intake and approval starts at the original message timestamp.
+
+A retry may repeat inference. Only the current attempt can publish its source, passages, turn and pending draft and remove the job in one D1 transaction. R2 writes are separate. Expiry and [forget](forget.md) clean up staged originals. Use [offline reconciliation](reconcile.md) for leftovers after an interruption. A replay after erasure needs fresh approval before sending.
 
 ## Before real use
 

@@ -106,7 +106,7 @@ npm run loom -- watch
 
 `watch` polls every minute, prints newly seen inbox items to that terminal and processes an embedding batch. The local development server needs this loop or manual ticks for periodic work. Reading the inbox also checks due reminders. Use `ack <id>` to dismiss one. A restart can show unacknowledged reminders again.
 
-The optional WhatsApp adapter accepts signed owner texts, produces a draft using local retrieval or Ollama, and waits for `approve <id>` before sending. Each draft has a fresh approval ID, including after a replay. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
+The optional WhatsApp adapter saves signed owner texts in D1 before acknowledging them. It drafts replies in the background using local retrieval or Ollama. Check `inbox` for queued messages and drafts. Sending requires `approve <id>`. Each draft has a fresh approval ID, including after a replay. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
 
 ## Other clients
 

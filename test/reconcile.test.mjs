@@ -153,6 +153,15 @@ test("reconciliation scans every page, refuses partial erasures and resumes an i
   await assert.rejects(reconcile(env, "store", confirm), /pending erasures/);
   assert.ok(await bucket.head(first));
   await db.prepare("DELETE FROM pending_erases").run();
+  await db
+    .prepare(
+      "INSERT INTO whatsapp_jobs(message,account,id,body,expires,staged) VALUES('job','test','id','sample',unixepoch()+3600,?)",
+    )
+    .bind(first)
+    .run();
+  await assert.rejects(reconcile(env, "store", confirm), /staged WhatsApp/);
+  assert.ok(await bucket.head(first));
+  await db.prepare("DELETE FROM whatsapp_jobs").run();
   const remove = env.ORIGINALS.delete;
   env.ORIGINALS.delete = async () => {};
   await assert.rejects(reconcile(env, "store", confirm), /incomplete/);

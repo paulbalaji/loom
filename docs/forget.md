@@ -14,6 +14,8 @@ npm run loom -- forget note ticket <confirm>
 
 HTTP clients use owner-authenticated `POST /forget` with `{"kind":"note","key":"ticket"}`. Include the returned `confirm` string in the same object to proceed. A change to the selected versions, linked claims, linked turns or reply status invalidates the preview. On HTTP 409, preview again.
 
+For a queued WhatsApp text, use the message ID in `inbox` with `npm run loom -- forget chat <id>`. The preview shows `queued: true` and counts any staged original. Confirming cancels that job and removes its text. If an attempt is active, wait for it to finish or its lease to expire, then preview again. A later delivery can create a new job.
+
 ## What gets removed
 
 Loom removes every recorded version of this kind and key, all revisions of its claims, its passages, embeddings, full-text results and R2 originals. This includes superseded versions used for historical search. Deleting a chat source also removes its conversation turn. Any turn that received a deleted version as context loses its answer and associated reply record, even if it also cited another source.
