@@ -1,32 +1,15 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { build } from "esbuild";
-import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-
-const owner = "x".repeat(40),
-  reader = "y".repeat(40);
-const bindings = { LOOM_TOKEN: owner, LOOM_READ_TOKEN: reader };
+import { convertV4MiniflareOptions } from "miniflare";
+import { createTestWorker, owner, reader } from "./worker.mjs";
+let api;
 const requests = [];
 let mf, db, options;
 let offline = false;
 
 before(async () => {
-  const bundle = await build({
-    entryPoints: ["src/index.ts"],
-    bundle: true,
-    write: false,
-    format: "esm",
-    target: "es2023",
-  });
-  options = {
-    modules: true,
-    script: bundle.outputFiles[0].text,
-    compatibilityDate: "2026-06-01",
-    d1Databases: ["DB"],
-    r2Buckets: ["ORIGINALS"],
-    bindings,
+  ({ mf, db, api, options } = await createTestWorker({
     outboundService: async (req) => {
       const body = await req.json();
       requests.push({ url: req.url, body });
@@ -49,33 +32,10 @@ before(async () => {
         return Response.json({ messages: [{ id: "test" }] });
       return new Response("unexpected", { status: 400 });
     },
-  };
-  mf = new Miniflare(convertV4MiniflareOptions(options));
-  db = await mf.getD1Database("DB");
-  const sql = readFileSync("migrations/0001_memory.sql", "utf8").replace(
-    /^--.*$/gm,
-    "",
-  );
-  for (const statement of sql.split(/(?=^CREATE )/m).filter((s) => s.trim())) {
-    await db.prepare(statement.trim()).run();
-  }
+  }));
 });
 after(async () => mf?.dispose());
 
-async function api(path, data, status = 200, token = owner) {
-  const res = await mf.dispatchFetch("http://localhost" + path, {
-    method: data === undefined ? "GET" : "POST",
-    headers: {
-      authorization: "Bearer " + token,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(data),
-  });
-  const content = await res.json();
-  assert.equal(res.status, status, JSON.stringify(content));
-  assert.equal(res.headers.get("cache-control"), "no-store");
-  return content;
-}
 const add = (source) => api("/sources", source);
 const find = async (data) => (await api("/search", data)).hits;
 const note = {
@@ -208,7 +168,7 @@ async function configure(vars) {
   await mf.setOptions(
     convertV4MiniflareOptions({
       ...options,
-      bindings: { ...bindings, ...vars },
+      bindings: { ...options.bindings, ...vars },
     }),
   );
   db = await mf.getD1Database("DB");
