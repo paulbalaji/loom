@@ -1,5 +1,7 @@
 # Retrieval evaluation
 
+For native model comparisons, see [local inference on Apple Silicon](local-inference.md).
+
 From the repository root, run `npm ci` and then the focused suite.
 
 ```sh

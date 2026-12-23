@@ -231,6 +231,8 @@ Each model requires an explicit option per invocation. `embedModel` adds [hybrid
 
 ### oMLX on Apple Silicon
 
+See the [local inference trials](local-inference.md) for Qwen and Jina results. Warm up the model before using Loom. A cold load can exceed the 20 s request deadline.
+
 Start [oMLX](https://github.com/jundot/omlx/releases/tag/v0.8.9) with downloaded models in separate subdirectories. This example assumes a trusted single-user machine, local inference and no API key. Point the server at the directory containing your models.
 
 ```sh
