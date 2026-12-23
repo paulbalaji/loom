@@ -1,6 +1,6 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { deliver, wa } from "./whatsapp-fixture.mjs";
 import { convertV4MiniflareOptions } from "miniflare";
 import { createTestWorker, owner, reader } from "./worker.mjs";
 let api;
@@ -238,55 +238,15 @@ test("semantic matches with no keywords, offline fallback and provider changes",
   );
 });
 
-const wa = {
-  WA_OWNER: "111111",
-  WA_PHONE_ID: "1234",
-  WA_GRAPH_VERSION: "v99.0",
-  WA_ACCESS_TOKEN: "test",
-  WA_VERIFY_TOKEN: "mock",
-  WA_APP_SECRET: "mock",
-};
-async function deliver(
-  id,
-  from = wa.WA_OWNER,
-  key = wa.WA_APP_SECRET,
-  seconds = Math.floor(Date.now() / 1000),
-) {
-  const message = {
-    type: "text",
-    id,
-    from,
-    text: { body: "Willow" },
-    timestamp: String(seconds),
-  };
-  const value = {
-    metadata: { phone_number_id: wa.WA_PHONE_ID },
-    messages: [message],
-  };
-  const body = JSON.stringify({
-    object: "whatsapp_business_account",
-    entry: [{ changes: [{ field: "messages", value }] }],
-  });
-  const signature = createHmac("sha256", key).update(body).digest("hex");
-  const response = await mf.dispatchFetch("http://localhost/whatsapp", {
-    method: "POST",
-    body,
-    headers: { "x-hub-signature-256": "sha256=" + signature },
-  });
-  await response.text();
-  return response.status;
-}
-
 test("WhatsApp verifies owner, deduplicates and atomically claims approved replies", async () => {
   await configure(wa);
   requests.length = 0;
   await add({ ...note, raw: "Meet at Willow Wharf." });
-  assert.equal(await deliver("a", wa.WA_OWNER, "invalid"), 403);
-  assert.equal(await deliver("a", "222222"), 200);
+  assert.equal(await deliver(mf, "a", undefined, wa.WA_OWNER, "invalid"), 403);
+  assert.equal(await deliver(mf, "a", undefined, "222222"), 200);
   assert.deepEqual((await api("/inbox")).replies, []);
   const sent = Math.floor(Date.now() / 1000) - 10;
-  const replay = (id, seconds) =>
-    deliver(id, wa.WA_OWNER, wa.WA_APP_SECRET, seconds);
+  const replay = (id, seconds) => deliver(mf, id, seconds);
   assert.equal(await replay("a", sent), 200);
   assert.equal(await replay("a", sent), 200);
   assert.equal(await replay("a", sent + 1), 200);
