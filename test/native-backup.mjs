@@ -320,7 +320,7 @@ test("reapplying a calendar erasure after restore clears linked data and blocks 
   });
   run("create");
   const { confirm } = await api("/forget", target);
-  await api("/forget", { ...target, confirm });
+  assert.equal((await api("/forget", { ...target, confirm })).deleted, true);
   await service.crash();
 
   run("restore");
@@ -338,7 +338,11 @@ test("reapplying a calendar erasure after restore clears linked data and blocks 
   assert.equal(preview.deferred, true);
   assert.equal(preview.reminders, 1);
   assert.equal(preview.turns, 1);
-  await recovered("/forget", { ...target, confirm: preview.confirm });
+  const erased = await recovered("/forget", {
+    ...target,
+    confirm: preview.confirm,
+  });
+  assert.equal(erased.deleted, true);
 
   const next = await recovered("/sync/page", { ...page, expected: checkpoint });
   assert.equal(next.excluded, 1);
@@ -723,6 +727,60 @@ test("create refuses damaged originals, missing FTS rows, unknown schemas and pu
   chmodSync(service.file, 0o644);
   assert.match(run("create", 1), /private/);
   assert.equal(existsSync(file), false);
+});
+
+test("backup verifies saved citations against each turn's own inputs", async (t) => {
+  const { service, file, run } = fixture(t);
+  const api = await service.start();
+  const { id } = await api("/sources", note);
+  const other = await api("/sources", {
+    kind: "note",
+    key: "other",
+    raw: "Wait at Elm Dock.",
+  });
+  const [hit] = (await api("/search", { q: "Cedar" })).hits;
+  const citation = { source_id: id, ordinal: 0, quote: note.title };
+  const { id: turn } = await api("/threads/append", {
+    thread: "trip",
+    head: 0,
+    question: "Cedar",
+    answer: note.title,
+    model: "fixture",
+    status: "answered",
+    inputs: [hit.id],
+    citations: [citation],
+  });
+  const excerpts = await questionCommand(api, ["chat", "places", "at"]);
+  assert.equal(excerpts.citations.length, 2);
+  const empty = await questionCommand(api, ["chat", "missing", "asparagus"]);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    const write = db.prepare("UPDATE turns SET citations=? WHERE id=?");
+    for (const bad of [
+      [],
+      [{ ...citation, ordinal: 1 }],
+      [{ ...citation, source_id: other.id, quote: "Elm Dock" }],
+      [{ ...citation, quote: "Missing title" }],
+      [{ ...citation, quote: " " }],
+      [{ ...citation, quote: null }],
+    ]) {
+      write.run(JSON.stringify(bad), turn);
+      assert.match(run("create", 1), /citation/);
+      assert.equal(existsSync(file), false);
+    }
+    write.run(JSON.stringify([citation]), turn);
+    write.run(JSON.stringify(excerpts.citations.toReversed()), excerpts.id);
+    assert.match(run("create", 1), /citation/);
+    write.run(JSON.stringify(excerpts.citations), excerpts.id);
+    write.run(JSON.stringify([citation]), empty.id);
+    assert.match(run("create", 1), /citation/);
+    write.run("[]", empty.id);
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
 });
 
 test("create refuses a snapshot missing a conversation invalidation trigger", async (t) => {
