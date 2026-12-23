@@ -1,0 +1,81 @@
+import { loopback } from "./client.mjs";
+import { randomBytes } from "node:crypto";
+import {
+  constants,
+  fstatSync,
+  openSync,
+  closeSync,
+  readFileSync,
+  realpathSync,
+  lstatSync,
+  mkdirSync,
+  writeFileSync,
+} from "node:fs";
+import { resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dir = resolve(
+  process.env.LOOM_NATIVE_DIR ||
+    fileURLToPath(new URL("../private/native", import.meta.url)),
+);
+export const port = Number(process.env.LOOM_NATIVE_PORT ?? 8788);
+if (!Number.isInteger(port) || port < 0 || port > 65535)
+  throw new Error("Invalid native port");
+
+function check(info) {
+  if (info.uid !== process.getuid() || info.mode & 0o077)
+    throw new Error("Expected private native service files");
+}
+
+export function nativeToken(key) {
+  const info = lstatSync(dir);
+  check(info);
+  if (!info.isDirectory()) throw new Error("Expected native directory");
+  const file = join(
+    dir,
+    key === "LOOM_READ_TOKEN" ? "search.token" : "owner.token",
+  );
+  const fd = openSync(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    check(stat);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024)
+      throw new Error("Invalid native credential file");
+    const token = readFileSync(fd, "utf8").trim();
+    if (!/^[!-~]{32,1024}$/.test(token))
+      throw new Error("Invalid native credential");
+    return token;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function initialize() {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const info = lstatSync(dir);
+  check(info);
+  if (!info.isDirectory()) throw new Error("Expected private directory");
+  for (const name of ["owner.token", "search.token"]) {
+    try {
+      writeFileSync(join(dir, name), randomBytes(32).toString("hex") + "\n", {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+  return {
+    LOOM_DB: join(realpathSync(dir), "archive.sqlite"),
+    LOOM_PORT: String(port),
+    LOOM_TOKEN: nativeToken("LOOM_TOKEN"),
+    LOOM_READ_TOKEN: nativeToken("LOOM_READ_TOKEN"),
+  };
+}
+
+export function nativeClient(key) {
+  return loopback(nativeToken(key), port);
+}

@@ -6,7 +6,9 @@ Loom is a single-owner memory service for personal records. Import an original o
 
 **Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Review [backup and recovery](docs/backup.md) and [source deletion](docs/forget.md) before importing records.
 
-## Try it
+Prefer a standalone local backend? The [Zig service](docs/native-service.md) stores notes and documents in its own SQLite archive. It supports keyword search, historical citations, daily briefings, a read-only MCP tool and an optional local search page. Use synthetic records while native backup and restore are pending.
+
+## Try the Worker
 
 Use Node 24 or newer. From the repository root, run these commands and accept the local migration prompt.
 
@@ -52,7 +54,7 @@ Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exc
 
 The [local sync prototype](docs/sync.md) imports one page at a time from Gmail or a primary Google Calendar. Each service needs a separate, short-lived read-only token. Sync is off by default. Synthetic tests cover interruptions, cancellations, replay and erasure. For Gmail, [defer failed messages](docs/sync.md#deferred-gmail) to a private queue and retry or import one larger original separately.
 
-## Try native search
+## Try the hybrid search experiment
 
 With [Zig and SQLite headers](docs/native.md#reproduce) installed, run a read-only hybrid search against a disposable sample archive.
 

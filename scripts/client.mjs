@@ -8,8 +8,12 @@ export function client(key) {
       key
     ];
   if (!token) throw new Error("Run npm run setup first");
+  return loopback(token, 8787);
+}
+
+export function loopback(token, port) {
   return async (path, data) => {
-    const response = await fetch("http://127.0.0.1:8787" + path, {
+    const response = await fetch("http://127.0.0.1:" + port + path, {
       method: data === undefined ? "GET" : "POST",
       headers: {
         "content-type": "application/json",

@@ -1,0 +1,271 @@
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const Db = opaque {};
+const Statement = opaque {};
+extern fn sqlite3_open_v2([*:0]const u8, *?*Db, c_int, ?[*:0]const u8) c_int;
+extern fn sqlite3_close_v2(*Db) c_int;
+extern fn sqlite3_db_readonly(*Db, [*:0]const u8) c_int;
+extern fn sqlite3_busy_timeout(*Db, c_int) c_int;
+extern fn sqlite3_exec(*Db, [*:0]const u8, ?*const anyopaque, ?*anyopaque, ?*[*:0]u8) c_int;
+extern fn sqlite3_prepare_v2(*Db, [*:0]const u8, c_int, *?*Statement, *[*:0]const u8) c_int;
+extern fn sqlite3_bind_parameter_count(*Statement) c_int;
+extern fn sqlite3_bind_text(*Statement, c_int, [*]const u8, c_int, ?*const fn (?*anyopaque) callconv(.c) void) c_int;
+extern fn sqlite3_step(*Statement) c_int;
+extern fn sqlite3_finalize(*Statement) c_int;
+extern fn sqlite3_column_type(*Statement, c_int) c_int;
+extern fn sqlite3_column_text(*Statement, c_int) ?[*]const u8;
+extern fn sqlite3_column_bytes(*Statement, c_int) c_int;
+extern fn sqlite3_changes(*Db) c_int;
+
+const schema =
+    \\PRAGMA application_id=0x4C4F4F4D;
+    \\PRAGMA user_version=1;
+    \\CREATE TABLE sources(
+    \\  id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, source_key TEXT NOT NULL,
+    \\  recorded_at TEXT NOT NULL, superseded_at TEXT
+    \\);
+    \\CREATE UNIQUE INDEX one_current_version ON sources(kind, source_key) WHERE superseded_at IS NULL;
+    \\CREATE INDEX versions_by_key ON sources(kind, source_key, recorded_at);
+    \\CREATE TABLE originals(
+    \\  id TEXT PRIMARY KEY NOT NULL REFERENCES sources(id) ON DELETE CASCADE, blob TEXT NOT NULL
+    \\);
+    \\CREATE TABLE passages(
+    \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+    \\  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    \\  ordinal INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+    \\  entities TEXT NOT NULL CHECK(json_type(entities)='array'),
+    \\  starts TEXT NOT NULL, ends TEXT, UNIQUE(source_id, ordinal)
+    \\);
+    \\CREATE INDEX passage_time ON passages(starts);
+    \\CREATE TABLE identities(alias TEXT PRIMARY KEY NOT NULL, entity TEXT NOT NULL);
+    \\CREATE VIRTUAL TABLE fulltext USING fts5(title,body,entities,tokenize='unicode61');
+    \\CREATE TRIGGER index_passage AFTER INSERT ON passages BEGIN
+    \\  INSERT INTO fulltext(rowid,title,body,entities) VALUES(new.id,new.title,new.body,new.entities);
+    \\END;
+    \\CREATE TRIGGER forget_passage AFTER DELETE ON passages BEGIN
+    \\  DELETE FROM fulltext WHERE rowid=old.id;
+    \\END;
+;
+
+pub const Archive = struct {
+    db: *Db,
+
+    pub fn open(path: [:0]const u8) !Archive {
+        if (path.len == 0 or std.mem.findScalar(u8, path, 0) != null or
+            std.mem.eql(u8, path, ":memory:") or std.mem.startsWith(u8, path, "file:"))
+            return error.InvalidPath;
+        var handle: ?*Db = null;
+        // SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        const rc = sqlite3_open_v2(path.ptr, &handle, 0x2 | 0x4 | 0x01000000, null);
+        var self: Archive = .{ .db = handle orelse return error.Sqlite };
+        errdefer self.close();
+        if (rc != 0 or sqlite3_db_readonly(self.db, "main") != 0 or
+            sqlite3_busy_timeout(self.db, 5000) != 0) return error.Sqlite;
+        try self.exec("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;");
+
+        // Serialize initialization and never change a foreign file's journal mode.
+        try self.exec("BEGIN IMMEDIATE");
+        const alloc = std.heap.page_allocator;
+        const state = try self.query(alloc,
+            \\SELECT CASE
+            \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
+            \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
+            \\ WHEN application_id=0x4C4F4F4D AND user_version=1
+            \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
+            \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
+            \\ THEN 'loom' END
+            \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
+            \\WHERE foreign_keys=1
+        , &.{}) orelse return error.ForeignDatabase;
+        defer alloc.free(state);
+        if (std.mem.eql(u8, state, "empty")) try self.exec(schema);
+        try self.exec("COMMIT");
+        const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
+        defer alloc.free(journal);
+        if (!std.mem.eql(u8, journal, "wal")) return error.Sqlite;
+        try self.exec("PRAGMA synchronous=FULL");
+        return self;
+    }
+
+    pub fn close(self: *Archive) void {
+        _ = sqlite3_close_v2(self.db);
+    }
+
+    pub fn exec(self: *Archive, sql: [:0]const u8) !void {
+        if (sqlite3_exec(self.db, sql.ptr, null, null, null) != 0) return error.Sqlite;
+    }
+
+    pub fn run(self: *Archive, sql: [:0]const u8, args: []const []const u8) !void {
+        _ = try self.execute(null, sql, args);
+    }
+
+    /// Caller owns the first column of the first row. SQL NULL or no rows returns null.
+    pub fn query(self: *Archive, alloc: Allocator, sql: [:0]const u8, args: []const []const u8) !?[]const u8 {
+        return self.execute(alloc, sql, args);
+    }
+
+    fn execute(self: *Archive, alloc: ?Allocator, sql: [:0]const u8, args: []const []const u8) !?[]const u8 {
+        var prepared: ?*Statement = null;
+        var tail: [*:0]const u8 = undefined;
+        if (sqlite3_prepare_v2(self.db, sql.ptr, -1, &prepared, &tail) != 0) return error.Sqlite;
+        const stmt = prepared orelse return error.Sqlite;
+        defer _ = sqlite3_finalize(stmt);
+        if (std.mem.trim(u8, std.mem.span(tail), " \n\r\t").len != 0 or
+            sqlite3_bind_parameter_count(stmt) != args.len) return error.Sqlite;
+        for (args, 1..) |arg, i| {
+            // SQLITE_STATIC is safe because all statements finish before returning.
+            if (arg.len > std.math.maxInt(c_int) or
+                sqlite3_bind_text(stmt, @intCast(i), arg.ptr, @intCast(arg.len), null) != 0)
+                return error.Sqlite;
+        }
+        var result: ?[]const u8 = null;
+        errdefer if (result) |value| alloc.?.free(value);
+        var first = true;
+        while (true) switch (sqlite3_step(stmt)) {
+            100 => { // SQLITE_ROW
+                if (first and alloc != null and sqlite3_column_type(stmt, 0) != 5) {
+                    const text = sqlite3_column_text(stmt, 0) orelse return error.Sqlite;
+                    const n: usize = @intCast(sqlite3_column_bytes(stmt, 0));
+                    result = try alloc.?.dupe(u8, text[0..n]);
+                }
+                first = false;
+            },
+            101 => return result, // SQLITE_DONE
+            else => return error.Sqlite,
+        };
+    }
+
+    pub fn put(self: *Archive, alloc: Allocator, id: []const u8, blob: []const u8, kind: []const u8, key: []const u8, passages: []const u8) !bool {
+        try self.exec("BEGIN IMMEDIATE");
+        errdefer self.exec("ROLLBACK") catch {};
+        if (try self.query(alloc,
+            \\SELECT CASE WHEN kind=?2 AND source_key=?3 AND blob=?4 THEN 'same' ELSE 'conflict' END
+            \\FROM sources LEFT JOIN originals USING(id) WHERE id=?1
+        , &.{ id, kind, key, blob })) |prior| {
+            defer alloc.free(prior);
+            if (!std.mem.eql(u8, prior, "same")) return error.SourceConflict;
+            try self.exec("COMMIT");
+            return false;
+        }
+        // Preserve half-open version intervals across clock rollback and same-ms edits.
+        const at = try self.query(alloc,
+            \\SELECT CASE WHEN latest>=stamp THEN strftime('%Y-%m-%dT%H:%M:%fZ',latest,'+0.001 seconds')
+            \\ ELSE stamp END FROM (
+            \\   SELECT max(recorded_at) AS latest, strftime('%Y-%m-%dT%H:%M:%fZ','now') AS stamp
+            \\   FROM sources WHERE kind=? AND source_key=?
+            \\ )
+        , &.{ kind, key }) orelse return error.Sqlite;
+        defer alloc.free(at);
+        try self.run("UPDATE sources SET superseded_at=? WHERE kind=? AND source_key=? AND superseded_at IS NULL", &.{ at, kind, key });
+        try self.run("INSERT INTO sources(id,kind,source_key,recorded_at) VALUES(?,?,?,?)", &.{ id, kind, key, at });
+        try self.run("INSERT INTO originals(id,blob) VALUES(?,?)", &.{ id, blob });
+        try self.run(
+            \\INSERT INTO passages(source_id,ordinal,title,body,entities,starts,ends)
+            \\SELECT ?1,key,json_extract(value,'$.title'),json_extract(value,'$.body'),
+            \\ json_extract(value,'$.entities'),coalesce(json_extract(value,'$.starts'),?2),
+            \\ json_extract(value,'$.ends') FROM json_each(?3) WHERE json_type(?3)='array'
+        , &.{ id, at, passages });
+        if (sqlite3_changes(self.db) == 0) return error.InvalidPassages;
+        try self.exec("COMMIT");
+        return true;
+    }
+};
+
+const testing = std.testing;
+const fixture =
+    \\[{"title":"O'Hara","body":"Café","entities":["alex"]},
+    \\ {"title":"Agenda","body":"Friday","entities":[],"starts":"2025-05-02T09:00:00.000Z","ends":"2025-05-02T09:30:00.000Z"}]
+;
+
+fn testPath(tmp: *testing.TmpDir) ![:0]u8 {
+    const alloc = testing.allocator;
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", alloc);
+    defer alloc.free(dir);
+    return alloc.printSentinel("{s}/archive.sqlite", .{dir}, 0);
+}
+
+fn expectValue(db: *Archive, sql: [:0]const u8, expected: []const u8) !void {
+    const value = (try db.query(testing.allocator, sql, &.{})) orelse return error.NoResult;
+    defer testing.allocator.free(value);
+    try testing.expectEqualStrings(expected, value);
+}
+
+test "versions survive restart, exact replay cannot revert an edit, and erasure cascades" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const path = try testPath(&tmp);
+    defer alloc.free(path);
+    {
+        var db = try Archive.open(path);
+        defer db.close();
+        try expectValue(&db, "PRAGMA journal_mode", "wal");
+        try expectValue(&db, "PRAGMA foreign_keys", "1");
+        try testing.expect(try db.put(alloc, "a", "first", "note", "O'Hara", fixture));
+        try expectValue(&db, "SELECT starts=recorded_at FROM passages JOIN sources ON sources.id=source_id WHERE ordinal=0", "1");
+        try expectValue(&db, "SELECT ends FROM passages WHERE ordinal=1", "2025-05-02T09:30:00.000Z");
+        try db.exec("UPDATE sources SET recorded_at='2999-12-31T23:59:59.999Z'");
+        try testing.expect(try db.put(alloc, "b", "second", "note", "O'Hara", fixture));
+    }
+    var db = try Archive.open(path);
+    defer db.close();
+    try testing.expect(!try db.put(alloc, "a", "first", "note", "O'Hara", fixture));
+    try testing.expectError(error.SourceConflict, db.put(alloc, "b", "other", "note", "O'Hara", fixture));
+    try expectValue(&db, "SELECT id FROM sources WHERE superseded_at IS NULL", "b");
+    try expectValue(&db, "SELECT recorded_at FROM sources WHERE id='b'", "3000-01-01T00:00:00.000Z");
+    try expectValue(&db, "SELECT superseded_at FROM sources WHERE id='a'", "3000-01-01T00:00:00.000Z");
+    try expectValue(&db, "SELECT count(*) FROM fulltext WHERE fulltext MATCH 'cafe AND alex'", "2");
+    try db.run("DELETE FROM sources WHERE source_key=?", &.{"O'Hara"});
+    try expectValue(&db, "SELECT (SELECT count(*) FROM originals)+(SELECT count(*) FROM passages)+(SELECT count(*) FROM fulltext)", "0");
+}
+
+test "failed indexing rolls back supersession, originals and FTS" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const path = try testPath(&tmp);
+    defer alloc.free(path);
+    var db = try Archive.open(path);
+    defer db.close();
+    try testing.expect(try db.put(alloc, "a", "first", "note", "key", fixture));
+    try testing.expectError(error.OutOfMemory, db.put(testing.failing_allocator, "b", "second", "note", "key", fixture));
+    try testing.expectError(error.InvalidPassages, db.put(alloc, "b", "second", "note", "key", "[]"));
+    try db.exec("CREATE TEMP TRIGGER reject BEFORE INSERT ON passages WHEN new.ordinal=1 BEGIN SELECT raise(FAIL,'injected'); END");
+    try testing.expectError(error.Sqlite, db.put(alloc, "b", "second", "note", "key", fixture));
+    try expectValue(&db, "SELECT id FROM sources WHERE superseded_at IS NULL", "a");
+    try expectValue(&db, "SELECT count(*) FROM originals", "1");
+    try expectValue(&db, "SELECT count(*) FROM fulltext", "2");
+}
+
+test "binding checks, owned results, NULL and errors after the first row" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const alloc = testing.allocator;
+    const path = try testPath(&tmp);
+    defer alloc.free(path);
+    var db = try Archive.open(path);
+    defer db.close();
+    try testing.expectError(error.Sqlite, db.run("SELECT ?", &.{}));
+    try testing.expectError(error.Sqlite, db.query(alloc, "SELECT 'copied' UNION ALL SELECT json('invalid')", &.{}));
+    try testing.expect(try db.query(alloc, "SELECT NULL UNION ALL SELECT 1", &.{}) == null);
+    const value = (try db.query(alloc, "SELECT ? UNION ALL SELECT 'other'", &.{"a\x00b"})).?;
+    defer alloc.free(value);
+    try testing.expectEqualStrings("a\x00b", value);
+}
+
+test "reject unsafe filenames, foreign databases and unknown versions" {
+    for ([_][:0]const u8{ "", "file:demo", ":memory:", "bad\x00name" }) |p|
+        try testing.expectError(error.InvalidPath, Archive.open(p));
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testPath(&tmp);
+    defer testing.allocator.free(path);
+    var db = try Archive.open(path);
+    defer db.close();
+    try db.exec("PRAGMA user_version=2");
+    try testing.expectError(error.ForeignDatabase, Archive.open(path));
+    try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
+    try testing.expectError(error.ForeignDatabase, Archive.open(path));
+    try expectValue(&db, "PRAGMA application_id", "0");
+}

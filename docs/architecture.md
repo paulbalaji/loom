@@ -1,6 +1,10 @@
 # Memory architecture
 
-## Decision
+## Local service
+
+The [standalone Zig backend](native-service.md) runs the storage, indexing and HTTP request path in one process. Its SQLite archive is independent of D1 and R2. Node launches the binary and supplies CLI and MCP clients. The Worker remains available for connectors, claims, model calls and delivery experiments.
+
+## Worker design
 
 Start with one owner and a small archive. Keep a stable HTTP contract around original records, derived passages and source-backed chat. A model receives a bounded selection from memory. It cannot grant permissions, invoke the send endpoint or promote its own output into evidence.
 

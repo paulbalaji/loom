@@ -1,0 +1,100 @@
+{
+  "node": "v26.15.1",
+  "notes": 1000,
+  "supersessions": 64,
+  "initialMsPerNote": 0.377,
+  "archiveBytes": 5320712,
+  "fileBytes": {
+    "archive.sqlite": 1073152,
+    "archive.sqlite-shm": 32768,
+    "archive.sqlite-wal": 4214792
+  },
+  "crashToFirstSearchMs": 5.65,
+  "warmups": 10,
+  "searches": 200,
+  "p50ms": 0.294,
+  "p95ms": 0.425,
+  "samples": [
+    {
+      "query": {
+        "limit": 20,
+        "q": "ticket42"
+      },
+      "expectedHits": 1
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "ticket985"
+      },
+      "expectedHits": 1
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "Cedar"
+      },
+      "expectedHits": 0
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "ticket42",
+        "asOf": "2026-12-23T16:25:07.901Z"
+      },
+      "expectedHits": 1
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "Cedar",
+        "entity": "team3",
+        "asOf": "2026-12-23T16:25:07.901Z"
+      },
+      "expectedHits": 8
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "Birch",
+        "entity": "team3"
+      },
+      "expectedHits": 8
+    },
+    {
+      "query": {
+        "limit": 20,
+        "kind": "note",
+        "from": "2025-01-01T00:55:00.000Z",
+        "until": "2025-01-01T01:11:00.000Z"
+      },
+      "expectedHits": 16
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "Pine",
+        "entity": "team3",
+        "from": "2025-01-01T00:50:00.000Z",
+        "until": "2025-01-01T02:55:00.000Z"
+      },
+      "expectedHits": 14
+    },
+    {
+      "query": {
+        "limit": 20,
+        "q": "Birch",
+        "from": "2025-01-01T00:20:00.000Z",
+        "until": "2025-01-01T00:36:00.000Z"
+      },
+      "expectedHits": 16
+    },
+    {
+      "query": {
+        "limit": 20,
+        "kind": "note"
+      },
+      "expectedHits": 20
+    }
+  ]
+}

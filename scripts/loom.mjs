@@ -2,11 +2,48 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { client } from "./client.mjs";
 
-const [command, arg, extra, options] = process.argv.slice(2);
-const api = client("LOOM_TOKEN");
+const native = process.argv[2] === "--native";
+const args = process.argv.slice(native ? 3 : 2);
+const [command, arg, extra, options] = args;
+const api = native
+  ? (await import("./service-config.mjs")).nativeClient("LOOM_TOKEN")
+  : client("LOOM_TOKEN");
 
 async function run() {
+  if (native) {
+    const commands = [
+      "briefing",
+      "import",
+      "remember",
+      "search",
+      "source",
+      "forget",
+      "identity",
+    ];
+    if (!commands.includes(command))
+      throw new Error("Native commands are " + commands.join(", "));
+  }
   switch (command) {
+    case "briefing": {
+      if (!native)
+        throw new Error(
+          "Use npm run loom:native -- briefing [DATE] [TIMEZONE]",
+        );
+      const { Temporal } = await import("@js-temporal/polyfill");
+      const zone = extra ?? Temporal.Now.timeZoneId();
+      const day = arg
+        ? Temporal.PlainDate.from(arg, { overflow: "reject" })
+        : Temporal.Now.plainDateISO(zone);
+      const start = (date) =>
+        date
+          .toZonedDateTime(zone)
+          .toInstant()
+          .toString({ smallestUnit: "millisecond" });
+      return api("/briefing", {
+        from: start(day),
+        until: start(day.add({ days: 1 })),
+      });
+    }
     case "propose":
       return api("/claims", JSON.parse(arg));
     case "review":
@@ -45,7 +82,7 @@ async function run() {
     case "forget":
       return api("/forget", { kind: arg, key: extra, confirm: options });
     case "identity":
-      return api("/identity", { entity: arg, aliases: process.argv.slice(4) });
+      return api("/identity", { entity: arg, aliases: args.slice(2) });
     case "remind":
       return api("/reminders", { due: arg, body: extra });
     case "inbox":

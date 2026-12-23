@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="same-origin" />
+    <title>Loom · Local archive</title>
+    <link rel="stylesheet" href="/workspace.css" />
+    <script type="module" src="/workspace.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg aria-hidden="true" viewBox="-20 -20 40 40" width="38" height="38">
+          <g
+            transform="rotate(-30)"
+            fill="none"
+            stroke="#cd431f"
+            stroke-width="4"
+          >
+            <rect x="-8" y="-16" width="16" height="32" rx="8" />
+            <rect x="-16" y="-8" width="32" height="16" rx="8" />
+            <path d="M0-16v32M-16 0h32" />
+          </g>
+        </svg>
+        Loom
+      </div>
+      <span class="label">Local · Read only</span>
+      <button id="lock" hidden>Lock</button>
+    </header>
+    <main>
+      <section id="gate" aria-labelledby="welcome">
+        <div>
+          <h1 id="welcome">Your local <em>archive.</em></h1>
+          <p class="lead">
+            Search notes and documents on this device, including earlier
+            versions.
+          </p>
+          <label for="token">Search-only token</label>
+          <div class="row">
+            <input
+              id="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="none"
+              placeholder="Paste your token"
+              aria-describedby="privacy notice"
+              disabled
+            />
+            <button id="unlock" disabled>
+              Unlock <span aria-hidden="true">→</span>
+            </button>
+          </div>
+          <p id="privacy">This tab clears your token when you lock or leave.</p>
+          <p role="status" id="notice"></p>
+          <noscript>Enable JavaScript to use local search.</noscript>
+        </div>
+        <svg
+          class="weave"
+          aria-hidden="true"
+          viewBox="-210 -210 420 420"
+          fill="none"
+          stroke-width="3"
+        >
+          <defs>
+            <g id="threads">
+              <rect x="-96" y="-192" width="192" height="384" rx="96" />
+              <rect x="-89" y="-185" width="178" height="370" rx="89" />
+              <rect x="-82" y="-178" width="164" height="356" rx="82" />
+              <rect x="-75" y="-171" width="150" height="342" rx="75" />
+              <rect x="-68" y="-164" width="136" height="328" rx="68" />
+              <rect x="-61" y="-157" width="122" height="314" rx="61" />
+            </g>
+            <clipPath id="over">
+              <path d="M-100-100h100v100h-100zM0 0h100v100H0z" />
+            </clipPath>
+          </defs>
+          <g transform="rotate(-30)">
+            <use href="#threads" stroke="#ba391a" />
+            <use href="#threads" transform="rotate(90)" stroke="#183659" />
+            <g clip-path="url(#over)">
+              <path
+                id="gap"
+                d="M-78-100v200M78-100v200"
+                stroke="#f8f5ec"
+                stroke-width="50"
+              />
+              <use href="#threads" stroke="#ba391a" />
+            </g>
+            <g transform="rotate(90)" clip-path="url(#over)">
+              <use href="#gap" />
+              <use href="#threads" stroke="#183659" />
+            </g>
+            <circle r="12" fill="#ba391a" />
+          </g>
+        </svg>
+      </section>
+      <section id="workspace" hidden aria-labelledby="heading">
+        <h1 id="heading">Search your <em>archive.</em></h1>
+        <form id="search" role="search" autocomplete="off" spellcheck="false">
+          <div class="row">
+            <input
+              id="q"
+              type="search"
+              maxlength="4000"
+              aria-label="Keywords"
+              placeholder="Search by keyword"
+            />
+            <button id="submit">
+              Search <span aria-hidden="true">→</span>
+            </button>
+          </div>
+          <div class="filters">
+            <label
+              >Entity<input
+                id="entity"
+                maxlength="256"
+                placeholder="Name or alias"
+            /></label>
+            <label
+              >Source type
+              <select id="kind">
+                <option value="">All types</option>
+                <option value="note">Note</option>
+                <option value="document">Document</option>
+                <option value="silvergrain">Silvergrain</option>
+              </select>
+            </label>
+            <label
+              >As of (UTC)<input
+                id="asOf"
+                type="date"
+                min="0001-01-01"
+                max="9999-12-31"
+                title="Archive at the end of this day in UTC"
+            /></label>
+            <button type="button" id="clear">Reset</button>
+          </div>
+        </form>
+        <p role="status" id="status"></p>
+        <ol id="results" aria-label="Passages"></ol>
+      </section>
+    </main>
+    <template id="passage">
+      <li>
+        <div class="stamp"><span class="label"></span><time></time></div>
+        <article>
+          <h2 dir="auto"></h2>
+          <p class="excerpt" dir="auto"></p>
+          <details>
+            <summary>Full passage &amp; citation</summary>
+            <dl>
+              <dt>Source key</dt>
+              <dd class="key"></dd>
+              <dt>Source ID</dt>
+              <dd><code></code></dd>
+              <dt>Ordinal</dt>
+              <dd class="ordinal"></dd>
+              <dt>Recorded</dt>
+              <dd class="recorded"></dd>
+              <dt>Entities</dt>
+              <dd class="entities"></dd>
+            </dl>
+          </details>
+        </article>
+      </li>
+    </template>
+  </body>
+</html>

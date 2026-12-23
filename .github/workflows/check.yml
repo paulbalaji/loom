@@ -13,12 +13,13 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Install Zig for the SQLite extension
+      - name: Install Zig
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps ziglang==0.17.1
           echo "ZIG=$RUNNER_TEMP/loom-zig/ziglang/zig" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run test:native
+      - run: npm run test:service
 
   layout:
     runs-on: macos-latest
@@ -34,6 +35,11 @@ jobs:
       - run: npm ci
       - run: npx playwright install --only-shell chromium webkit
       - run: npm run test:layout
+      - name: Build the local workspace
+        run: |
+          python3 -m pip install --target "$RUNNER_TEMP/loom-zig" --only-binary=:all: --no-deps ziglang==0.17.1
+          ZIG="$RUNNER_TEMP/loom-zig/ziglang/zig" npm run build:service
+      - run: node --test test/workspace.mjs
 
   prototype:
     runs-on: ubuntu-latest

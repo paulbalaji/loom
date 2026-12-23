@@ -3,7 +3,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { client } from "./client.mjs";
 
-const api = client("LOOM_READ_TOKEN");
+const api =
+  process.argv[2] === "--native"
+    ? (await import("./service-config.mjs")).nativeClient("LOOM_READ_TOKEN")
+    : client("LOOM_READ_TOKEN");
 const server = new McpServer({ name: "loom", version: "0.1.0" });
 server.registerTool(
   "search_memory",
