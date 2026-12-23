@@ -218,11 +218,13 @@ async function run() {
         await new Promise((resolve) => setTimeout(resolve, 60_000));
       }
     }
+    case "indexing":
+      return api("/ops/indexing");
     case "tick":
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, ack-reply, approve, watch or tick",
+        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, ack-reply, approve, watch, indexing or tick",
       );
   }
 }

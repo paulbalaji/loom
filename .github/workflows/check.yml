@@ -57,6 +57,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: node scripts/bench-whatsapp.mjs
       - run: npm run build
       - run: npx wrangler deploy --dry-run --config website/wrangler.jsonc
       - run: npx wrangler deploy --dry-run --config website/redirect.jsonc

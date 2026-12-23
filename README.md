@@ -130,6 +130,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /tick | `{}` |
 | GET /inbox | Outstanding reminders, reply drafts and queued WhatsApp jobs |
 | GET /ops | Owner-only [tick, indexing and queue health](docs/monitor.md) |
+| GET /ops/indexing | Owner-only [pending passages and batches](docs/monitor.md#check-indexing-progress) via `npm run loom -- indexing` |
 | POST /ack-reply | `{id}` after [manual reconciliation](docs/monitor.md#acknowledge-an-uncertain-reply) of an uncertain send |
 | POST /ack, POST /approve | `{id}` for a reminder or draft respectively |
 

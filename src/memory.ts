@@ -131,15 +131,29 @@ export async function search(env: Env, filters: Search) {
   return { hits, semantic };
 }
 
+const batchSize = 16;
+const pendingPassages =
+  join + " WHERE s.superseded_at IS NULL AND p.model IS NOT ?";
+
+export async function indexingStatus(env: Env) {
+  const model = env.OLLAMA_EMBED_MODEL;
+  if (!model) return { pending: null, batches: null };
+  const pending = await env.DB.prepare(
+    "SELECT count(*) AS pending" + pendingPassages,
+  )
+    .bind(model)
+    .first<number>("pending");
+  if (pending === null) throw new Failure(500, "Indexing status unavailable");
+  return { pending, batches: Math.ceil(pending / batchSize) };
+}
+
 export async function indexBatch(env: Env) {
   const model = env.OLLAMA_EMBED_MODEL;
   if (!model) return 0;
   const rows = await env.DB.prepare(
-    "SELECT p.id,p.title,p.body" +
-      join +
-      " WHERE s.superseded_at IS NULL AND p.model IS NOT ? ORDER BY p.id LIMIT 16",
+    "SELECT p.id,p.title,p.body" + pendingPassages + " ORDER BY p.id LIMIT ?",
   )
-    .bind(model)
+    .bind(model, batchSize)
     .all<Pick<Hit, "id" | "title" | "body">>();
   if (!rows.results.length) return 0;
   const vectors = await embed(

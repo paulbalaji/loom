@@ -13,6 +13,12 @@ Add `--cron` when the Worker should receive scheduled callbacks. For example, `n
 
 Each request has a ten-second timeout. The first line reports `ok` or `alert`. It reports changes in error classes or the number of exhausted jobs or uncertain replies. The same totals can hide a change in which messages are affected. Run `--once` for current counts. A `cleared` line means a valid sample has no active alerts. A failed job can expire or be forgotten. Check the private inbox before drawing conclusions about a specific message.
 
+## Check indexing progress
+
+Run `npm run loom -- indexing` to see how much work remains after an import, a model change or an outage. This owner-only `GET /ops/indexing` request counts current passages that lack the configured model's tag. It does not run a tick, call a model or read passage text into the Worker. The count can scan the archive, so the minute monitor skips it.
+
+A result of `{"pending":33,"batches":3}` means three successful ticks could clear the current backlog at 16 passages per batch. New imports, overlapping ticks and failed calls can change that estimate. Two zeros mean the queue is empty. Two nulls mean embedding is disabled. The count does not validate stored vectors or model availability.
+
 ## Respond to an alert
 
 | Error class | Meaning and next check |
@@ -50,5 +56,11 @@ A process killed before it records a result or a failed D1 status write can leav
 The monitor keeps the previous alert classes and counts in memory until exit. D1 retains cumulative counts until the store is reset. There is no per-event history. It sends no external notifications and creates no log file. Terminal scrollback and any redirected output can reveal activity. Restrict access and clear those copies after the drill.
 
 ## Local drill
+
+Run `node --test test/index-recovery.test.mjs` to check that a failed embedding request leaves all 33 eligible passages pending. Three scheduled callbacks drain the backlog and a semantic query verifies retrieval from the final batch.
+
+Run `node scripts/bench-whatsapp.mjs` for two bursts of 24 simultaneous deliveries, each with 12 distinct messages sent twice. The second burst fails five model reviews. The drill uses disposable local storage and stubbed model responses. It checks that each message produces exactly one pending draft. Nothing is sent to WhatsApp.
+
+By default the drill makes retries eligible immediately. Add `--realtime` to preserve the retry deadlines and wait one minute before each of two local callbacks. Both modes dispatch the callbacks manually. The output reports the slowest acknowledgement, elapsed time until the inbox shows all drafts, the oldest pending wait since acknowledgement and the oldest eligible delay before each callback. Model calls per distinct message include proposals, reviews and retries. These timings include local polling and exclude real provider latency.
 
 With a disposable archive and no external integrations, run `npm run loom -- tick` once and start the continuous monitor without `--cron`. Once it prints `ok`, stop the development server for one poll. Confirm the terminal shows `unreachable`. Restart the server, run a tick and check for `cleared`. Verify that only aggregate data appeared. This tests the local terminal path. [Production alert delivery](https://github.com/paulbalaji/loom/issues/72) still needs a separate check.

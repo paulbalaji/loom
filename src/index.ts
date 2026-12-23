@@ -3,7 +3,14 @@ import { z } from "zod";
 import { converse } from "./chat";
 import { proposeClaim, reviewClaim, searchClaims } from "./claims";
 import { forget } from "./forget";
-import { indexBatch, ingest, now, original, search } from "./memory";
+import {
+  indexBatch,
+  indexingStatus,
+  ingest,
+  now,
+  original,
+  search,
+} from "./memory";
 import {
   chatInput,
   Failure,
@@ -107,6 +114,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
   if (method === "GET") {
     if (/^\/sources\/[a-f0-9]{64}$/.test(path))
       return json(await original(env, path.slice(9)));
+    if (path === "/ops/indexing") return json(await indexingStatus(env));
     if (path === "/ops") {
       const status = await env.DB.prepare(
         `SELECT q.*, max(0,unixepoch()-finished_at) AS tickAgeSeconds,
