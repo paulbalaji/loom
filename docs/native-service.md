@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 7 to schema 8 in one transaction. Older binaries cannot open schema 8. Subjects saved before schema 7 remain unconfirmed. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schemas 1 through 8 to schema 9 in one transaction. Older binaries cannot open schema 9. Subjects saved before schema 7 remain unconfirmed. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -123,11 +123,26 @@ Use `remind r2 2030-05-01T09:00:00Z - < reminder.txt` to keep the body out of co
 
 `reminders` lists all pending items. `inbox` shows only those due by the service clock. Each page holds up to ten items, earliest first, ordered by ID for ties. Pass the returned `next` ID to the same command until it returns null. Reads never dismiss a reminder. Use `ack ID` once due or `cancel-reminder ID` at any time while pending.
 
-For terminal notifications, run `npm run loom:native -- watch-reminders` in a private terminal. It checks immediately and every minute, printing each due item once per run. Stop with Ctrl+C. Items that came due during sleep or downtime appear on the next check. Restarting the watcher prints outstanding items again. There is no background installation or external delivery.
+For terminal notifications, run `npm run loom:native -- watch-reminders` in a private terminal. It checks immediately and every minute, printing each item when it first appears in the inbox. Stop with Ctrl+C. Items that came due during sleep or downtime appear on the next check. Restarting the watcher prints outstanding items again. There is no background installation or external delivery.
 
 After a lost response, run `reminder ID` to see the current state without the text. Retrying the same creation returns the original receipt even after dismissal. Changing the text or time requires a new ID. The first dismissal wins. Repeating it succeeds.
 
-Reminders stay separate from search, model input and the browser workspace. Dismissal clears the text in the active row and retains the ID, due time, state and a SHA-256 digest for retries. A digest can reveal that two messages were identical. SQLite files and older backups can retain text. Restoring a snapshot taken before dismissal makes the item pending again.
+Reminder rows stay separate from search and model input. The browser workspace can preview the count affected by deleting an event. Dismissal clears the text in the active row and retains the ID, due time, state and a SHA-256 digest for retries. A digest can reveal that two messages were identical. SQLite files and older backups can retain text. Restoring a snapshot taken before dismissal makes the item pending again.
+
+### Calendar reminders
+
+After [importing a synthetic Calendar page](#import-original-gmail-and-calendar-records), find the meeting with `npm run loom:native -- search MEETING`. Inspect its `source_id` with `source SOURCE_ID`. To set a reminder 15 minutes before that revision starts, substitute its ID below.
+
+```sh
+npm run loom:native -- remind-event r3 SOURCE_ID 15
+npm run loom:native -- reminder r3
+```
+
+The lead time is a whole number of minutes from 0 through 10,080 (one week). The service uses the archived UTC start and event title. Pending lists, inbox entries and status include the source ID. The event itself remains searchable under its usual permissions.
+
+A deferred update pauses delivery while the last known revision is uncertain. A successful retry with the same revision resumes delivery. Replacing or removing the invitation cancels the pending reminder. Check the new invitation and use a new reminder ID to schedule again. An exact retry can recover the old receipt, even after cancellation. Check status to see whether it is still pending.
+
+Erasing the event deletes its linked reminders across all revisions, including receipts. An erased cursor returns 404. Restart the list from the beginning. Restoring an older backup restores that snapshot's events and reminders together.
 
 ## Daily briefing
 
@@ -344,7 +359,7 @@ Start with `npm run dev:native -- --workspace` for search-only access. To review
 
 Open the printed loopback address and paste the contents of `search.token` or, in management mode, `manage.token`. Keep `owner.token` out of the browser. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
 
-**Activity** lists the 30 most recently recorded source versions, including earlier versions. Choose **View original** from activity or search. A deletion preview covers every version of that kind and key, even when viewing a historical result. Check the counts, any pending retry and any sync exclusion before confirming. Erasure also deletes all relationship revisions citing those versions and dependent [saved turns](#saved-conversations). Backups are separate copies.
+**Activity** lists the 30 most recently recorded source versions, including earlier versions. Choose **View original** from activity or search. A deletion preview covers every version of that kind and key, even when viewing a historical result. Check the counts, any pending retry and any sync exclusion before confirming. Erasure also deletes all relationship revisions citing those versions, linked reminders and dependent [saved turns](#saved-conversations). Backups are separate copies.
 
 For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its only tool is `search_memory`. Search access can reveal all indexed text through repeated queries, and an external agent may forward results to a model. For isolation, run the client under a separate account or sandbox with access only to a private copy of `search.token` in its own `LOOM_NATIVE_DIR`. A process with access to the server directory can read the database and owner token directly.
 
@@ -374,6 +389,7 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/relationships/search` | Optional `entity`, `relation`, `at`, `asOf`, `status` and `limit` (1 to 100, default 20). For the next page pass the returned `next` string as `before` with the same filters. A null `next` ends the list. |
 | POST `/relationships/history` | Requires a relationship `id`. Returns up to 10 revisions, starting at the latest or the optional inclusive `revision` number. Returns 404 for unknown or erased relationships. |
 | POST `/reminders` | Owner only. Accepts `id`, `due` and `body`. Returns `id` and normalized UTC `due`. Conflicting reuse returns 409. |
+| POST `/reminders/event` | Owner only. Accepts `id`, a synced calendar `source_id` and integer `minutes`. Returns `id` and `due`. A new reminder on a superseded or deferred revision returns 409. |
 | POST `/reminders/status` | Owner only. Accepts `id`. Returns `id`, `due`, `state` and `ready`. Unknown IDs return 404. |
 | POST `/reminders/list`, POST `/inbox` | Owner only. Optional `after` ID. Returns `items` with ID, due time, body and readiness, plus a `next` cursor. The inbox includes only due items. |
 | POST `/ack`, POST `/reminders/cancel` | Owner only. Accepts `id`. Returns `id` and state (`acknowledged` or `cancelled`). Early acknowledgement or an incompatible state returns 409. |

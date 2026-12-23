@@ -79,6 +79,54 @@ async function resize(page, state) {
 for (const engine of [chromium, webkit]) {
   test(
     engine.name() +
+      " deletion preview counts calendar reminders without showing their IDs",
+    async (t) => {
+      const api = await archive(t).start({
+        LOOM_WORKSPACE: "1",
+        LOOM_MANAGE_TOKEN: manager,
+      });
+      await api("/sync/page", {
+        provider: "calendar",
+        account: "synthetic@example.test",
+        items: [
+          {
+            key: "event",
+            title: "Viewing",
+            raw: "Meet at the pier",
+            at: note.at,
+          },
+        ],
+      });
+      const { source_id } = (await api("/activity", {})).items[0];
+      const id = "owner-only-id";
+      await api("/reminders/event", { id, source_id, minutes: 15 });
+      const page = await openWorkspace(t, engine, api.url);
+      await page.locator("#token").fill(manager);
+      await page.locator("#unlock").click();
+      await page.locator("#activity").click();
+      await page.locator("#results .inspect").click();
+      await page.locator("#forget").click();
+      await page.locator("#preview").waitFor();
+      assert.match(
+        await page.locator("#impact").textContent(),
+        /1 linked reminder\./,
+      );
+      assert.equal(
+        (await page.locator("body").textContent()).includes(id),
+        false,
+      );
+      await resize(page, "calendar deletion preview");
+      await page.locator("#confirm").click();
+      await page
+        .locator("#status")
+        .filter({ hasText: /deleted/i })
+        .waitFor();
+      await api("/reminders/status", { id }, 404);
+    },
+  );
+
+  test(
+    engine.name() +
       " workspace keeps credentials in memory and reflows through search and lock",
     async (t) => {
       const api = await archive(t).start({ LOOM_WORKSPACE: "1" });

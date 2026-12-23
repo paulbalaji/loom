@@ -12,6 +12,14 @@ const empty = { items: [], next: null };
 const list = "/reminders/list";
 const status = "/reminders/status";
 const cancel = "/reminders/cancel";
+const event = "/reminders/event";
+const calendar = { provider: "calendar", account: "example@example.test" };
+const meeting = {
+  key: "meeting",
+  title: "Cedar trip",
+  raw: "Private itinerary",
+  at: "2024-03-01T00:05:00.123Z",
+};
 
 test("only the owner can schedule, inspect or dismiss private reminders", async (t) => {
   const manager = "manage".repeat(7);
@@ -22,6 +30,7 @@ test("only the owner can schedule, inspect or dismiss private reminders", async 
   await api("/reminders", reminder);
   for (const [path, body] of [
     ["/reminders", reminder],
+    [event, { ...target, source_id: "0".repeat(64), minutes: 0 }],
     [status, target],
     [list, {}],
     ["/inbox", {}],
@@ -218,4 +227,197 @@ test("both lists page by due then ID even after dismissing the cursor", async (t
   assert.equal(page.items.length, 10);
   assert.equal(page.next, null);
   assert.ok((await api(list, {})).next);
+});
+
+test("event reminders require a calendar start and an integer lead of at most a week", async (t) => {
+  const api = await archive(t).start();
+  const missing = { ...target, source_id: "0".repeat(64), minutes: 0 };
+  await api(event, missing, 404);
+  const { id } = await api("/sources", {
+    kind: "document",
+    ...meeting,
+    raw: "Local",
+  });
+  await api(event, { ...missing, source_id: id }, 404);
+  await api("/sync/page", {
+    ...calendar,
+    items: [meeting, { key: "undated", raw: "Undated", title: "No start" }],
+  });
+  const lookup = async (q) => (await api("/search", { q })).hits[0].source_id;
+  await api(event, { ...missing, source_id: await lookup("Undated") }, 404);
+  const source_id = await lookup("itinerary");
+  const request = { ...target, source_id, minutes: 0 };
+  for (const minutes of [undefined, null, "1", -1, 1.5, 10081])
+    await api(event, { ...request, minutes }, 400);
+  for (const change of [
+    { id: "bad id" },
+    { source_id: undefined },
+    { source_id: "x".repeat(64) },
+    { body: "override" },
+    { due },
+  ])
+    await api(event, { ...request, ...change }, 400);
+  assert.deepEqual(await api(list, {}), empty);
+  assert.deepEqual(await api(event, request), { ...target, due: meeting.at });
+  assert.deepEqual(
+    await api(event, { ...request, id: "week", minutes: 10080 }),
+    {
+      id: "week",
+      due: "2024-02-23T00:05:00.123Z",
+    },
+  );
+});
+
+test("calendar retries preserve exact provenance across restart, edits and removal", async (t) => {
+  const service = archive(t);
+  let api = await service.start();
+  const page = { ...calendar, items: [meeting] };
+  const first = await api("/sync/page", page);
+  const current = async () => (await api("/search", {})).hits[0].source_id;
+  const source_id = await current();
+  const request = { ...target, source_id, minutes: 15 };
+  const receipt = { ...target, due: "2024-02-29T23:50:00.123Z" };
+  const plain = { ...receipt, body: "Calendar: Cedar trip" };
+  assert.deepEqual(await api(event, request), receipt);
+  await api(event, { ...request, minutes: 14 }, 409);
+  await api("/reminders", plain, 409);
+  const ordinary = { ...plain, id: "ordinary" };
+  await api("/reminders", ordinary);
+  await api(event, { ...request, id: ordinary.id }, 409);
+  const unchanged = await api("/sync/page", {
+    ...page,
+    expected: first.checkpoint,
+  });
+  assert.equal(unchanged.inserted, 0);
+  await service.crash();
+  api = await service.start();
+  assert.deepEqual(await api(event, request), receipt);
+  assert.deepEqual(await api(status, target), {
+    ...receipt,
+    source_id,
+    state: "pending",
+    ready: true,
+  });
+  for (const path of [list, "/inbox"])
+    assert.deepEqual((await api(path, {})).items, [
+      { ...plain, source_id, ready: true },
+      { ...ordinary, ready: true },
+    ]);
+
+  const changed = await api("/sync/page", {
+    ...calendar,
+    expected: unchanged.checkpoint,
+    items: [{ ...meeting, raw: "Changed itinerary" }],
+  });
+  await api(event, { ...request, id: "stale" }, 409);
+  assert.deepEqual(await api(event, request), receipt);
+  await api(event, { ...request, minutes: 14 }, 409);
+  assert.deepEqual(await api(status, target), {
+    ...receipt,
+    source_id,
+    state: "cancelled",
+    ready: false,
+  });
+  const replacement = { ...request, source_id: await current() };
+  assert.notEqual(replacement.source_id, source_id);
+  await api(event, replacement, 409);
+  await api(event, { ...replacement, id: "updated" });
+  const removed = await api("/sync/page", {
+    ...calendar,
+    expected: changed.checkpoint,
+    items: [],
+    removed: [meeting.key],
+  });
+  assert.deepEqual(await api(event, { ...replacement, id: "updated" }), {
+    ...receipt,
+    id: "updated",
+  });
+  assert.deepEqual(await api(status, { id: "updated" }), {
+    id: "updated",
+    due: receipt.due,
+    source_id: replacement.source_id,
+    state: "cancelled",
+    ready: false,
+  });
+  assert.deepEqual((await api("/inbox", {})).items, [
+    { ...ordinary, ready: true },
+  ]);
+  await api("/sync/page", { ...page, expected: removed.checkpoint });
+  const reinstated = await current();
+  assert.notEqual(reinstated, source_id);
+  assert.equal((await api(status, target)).state, "cancelled");
+  await api(event, { ...request, id: "again", source_id: reinstated });
+  const selector = {
+    kind: "document",
+    key: (await api("/search", {})).hits[0].source_key,
+  };
+  const preview = await api("/forget", selector);
+  assert.equal(preview.versions, 3);
+  assert.equal(preview.reminders, 3);
+  await api("/forget", { ...selector, confirm: preview.confirm });
+  for (const id of [target.id, "updated", "again"])
+    await api(status, { id }, 404);
+});
+
+test("an unreadable update pauses delivery until sync confirms the same event", async (t) => {
+  const api = await archive(t).start();
+  const page = { ...calendar, items: [{ ...meeting, title: undefined }] };
+  const first = await api("/sync/page", page);
+  const { source_id } = (await api("/activity", {})).items[0];
+  const request = { ...target, source_id, minutes: 5 };
+  const receipt = await api(event, request);
+  assert.equal(
+    (await api("/inbox", {})).items[0].body,
+    "Calendar: Untitled event",
+  );
+  const deferred = await api("/sync/page", {
+    ...calendar,
+    expected: first.checkpoint,
+    items: [],
+    deferred: [{ key: meeting.key, reason: "unreadable" }],
+  });
+  assert.deepEqual(await api("/inbox", {}), empty);
+  assert.equal((await api(list, {})).items[0].ready, false);
+  assert.equal((await api(status, target)).ready, false);
+  await api("/ack", target, 409);
+  await api(event, { ...request, id: "new" }, 409);
+  assert.deepEqual(await api(event, request), receipt);
+  await api("/sync/retry", { ...page, expected: deferred.checkpoint });
+  assert.equal((await api("/inbox", {})).items[0].ready, true);
+  await api("/ack", target);
+  await api("/sync/page", {
+    ...calendar,
+    expected: deferred.checkpoint,
+    items: [],
+    removed: [meeting.key],
+  });
+  assert.equal((await api(status, target)).state, "acknowledged");
+  assert.deepEqual(await api(event, request), receipt);
+});
+
+test("forget invalidates a stale preview and erases pending and dismissed calendar reminders", async (t) => {
+  const api = await archive(t).start();
+  await api("/sync/page", { ...calendar, items: [meeting] });
+  const [hit] = (await api("/search", {})).hits;
+  const selector = { kind: hit.kind, key: hit.source_key };
+  const request = { ...target, source_id: hit.source_id, minutes: 5 };
+  const receipt = await api(event, request);
+  await api("/ack", target);
+  assert.deepEqual(await api(event, request), receipt);
+  assert.deepEqual(await api("/inbox", {}), empty);
+  const preview = await api("/forget", selector);
+  assert.equal(preview.reminders, 1);
+  await api(event, { ...request, id: "second" });
+  await api("/reminders", { ...reminder, id: "keep" });
+  await api("/forget", { ...selector, confirm: preview.confirm }, 409);
+  const next = await api("/forget", selector);
+  await api(cancel, { id: "second" });
+  await api("/forget", { ...selector, confirm: next.confirm }, 409);
+  const { confirm, reminders } = await api("/forget", selector);
+  assert.equal(reminders, 2);
+  await api("/forget", { ...selector, confirm });
+  for (const id of [target.id, "second"]) await api(status, { id }, 404);
+  assert.deepEqual((await api(list, {})).items, [
+    { ...reminder, id: "keep", ready: true },
+  ]);
 });

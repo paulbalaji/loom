@@ -36,6 +36,8 @@ test("native reminder CLI rejects missing or extra arguments before sending", as
   for (const args of [
     ["remind", "trip", due],
     ["remind", "trip", due, "two", "words"],
+    ["remind-event", "trip", "source"],
+    ["remind-event", "trip", "source", "30", "extra"],
     ["reminder", "trip", "extra"],
     ["reminders", "a", "b"],
     ["inbox", "a", "b"],
@@ -44,6 +46,64 @@ test("native reminder CLI rejects missing or extra arguments before sending", as
     ["watch-reminders", "a"],
   ])
     await assert.rejects(reminderCommand(assert.fail, args), /Expected/);
+});
+
+test("event reminders accept only decimal minute offsets from zero through one week", async () => {
+  const source_id = "c".repeat(64);
+  const command = ["remind-event", "trip", source_id];
+  for (const text of [
+    "",
+    " 1",
+    "2 ",
+    "-1",
+    "+1",
+    "01",
+    "1.0",
+    "1e2",
+    "0x10",
+    "10081",
+  ]) {
+    await assert.rejects(
+      reminderCommand(assert.fail, [...command, text]),
+      /MINUTES/,
+    );
+  }
+  for (const minutes of [0, 10080]) {
+    const request = await reminderCommand(
+      (path, body) => ({ path, body }),
+      [...command, String(minutes)],
+    );
+    assert.deepEqual(request, {
+      path: "/reminders/event",
+      body: { id: "trip", source_id, minutes },
+    });
+  }
+});
+
+test("native event reminders link to the calendar source and keep status text-free", async (t) => {
+  const { cli, api } = await setup(t);
+  await api("/sync/page", {
+    provider: "calendar",
+    account: "fixture@example.test",
+    items: [
+      {
+        key: "recital",
+        title: "Recital",
+        raw: "Private event notes",
+        at: "2024-01-01T12:30:00Z",
+        until: "2024-01-01T13:30:00Z",
+      },
+    ],
+  });
+  const [{ source_id }] = (await api("/search", { q: "Private" })).hits;
+  const id = "music";
+  assert.deepEqual(cli("remind-event", id, source_id, "30"), { id, due });
+  const linked = { id, due, source_id, ready: true };
+  assert.deepEqual(cli("reminder", id), { ...linked, state: "pending" });
+  for (const command of ["reminders", "inbox"])
+    assert.deepEqual(cli(command).items, [
+      { ...linked, body: "Calendar: Recital" },
+    ]);
 });
 
 test("private stdin preserves multiline text and status omits it even before dismissal", async (t) => {
@@ -169,5 +229,37 @@ test("watcher retries from the start without printing duplicates and stops on au
   assert.deepEqual(
     log.mock.calls.map((call) => JSON.parse(call.arguments[0])),
     [a, b],
+  );
+});
+
+test("watcher recovers from an erased cursor and prints reused linked IDs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const log = t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+  const first = { id: "trip", source_id: "a", due, body: "Calendar: Rail" };
+  const replacement = { ...first, source_id: "b", body: "Calendar: Flight" };
+  const ordinary = { id: "note", due, body: "Tickets" };
+  const pages = [
+    { items: [ordinary, first], next: first.id },
+    null,
+    { items: [ordinary, replacement], next: null },
+    { items: [ordinary], next: null },
+    { items: [ordinary, replacement], next: null },
+    null,
+  ];
+  const watching = reminderCommand(async () => {
+    const page = pages.shift();
+    if (!page) throw Object.assign(new Error("Not found"), { status: 404 });
+    return page;
+  }, ["watch-reminders"]);
+  const finished = assert.rejects(watching, /Not found/);
+  for (let i = 0; i < 4; i++) {
+    await setImmediate();
+    t.mock.timers.tick(60_000);
+  }
+  await finished;
+  assert.deepEqual(
+    log.mock.calls.map((call) => JSON.parse(call.arguments[0])),
+    [ordinary, first, replacement, replacement],
   );
 });

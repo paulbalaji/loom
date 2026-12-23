@@ -47,7 +47,7 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             if (try scanner.next() != .array_end) return error.InvalidInput;
         } else {
             const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal") or std.mem.eql(u8, name, "revision") or
-                std.mem.eql(u8, name, "head") or std.mem.eql(u8, name, "beforeId") or std.mem.eql(u8, name, "turnId");
+                std.mem.eql(u8, name, "head") or std.mem.eql(u8, name, "beforeId") or std.mem.eql(u8, name, "turnId") or std.mem.eql(u8, name, "minutes");
             const actual = try scanner.peekNextTokenType();
             const nullable = root and actual == .null and (std.mem.eql(u8, name, "expected") or std.mem.eql(u8, name, "model"));
             const expected: std.json.TokenType = if (numeric) .number else .string;

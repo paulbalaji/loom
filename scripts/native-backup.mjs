@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2, 3, 4, 5, 6, 7, 8].includes(version)
+    ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -91,7 +91,11 @@ function verify(db) {
     );
     tables.set("turn_inputs", "turn_id,passage_id,position");
   }
-  if (version >= 8) tables.set("reminders", "id,due,body,body_digest,state");
+  if (version >= 8)
+    tables.set(
+      "reminders",
+      "id,due,body,body_digest,state" + (version >= 9 ? ",source_id" : ""),
+    );
   const columns = db.prepare(
     "SELECT name FROM pragma_table_info(?) ORDER BY cid",
   );
@@ -123,7 +127,19 @@ function verify(db) {
         .prepare(
           "SELECT count(*) n FROM sqlite_schema WHERE type='trigger' AND tbl_name='sources' AND name IN ('invalidate_turns_on_edit','invalidate_turns_on_delete')",
         )
-        .get().n !== 2)
+        .get().n !== 2) ||
+    (version >= 9 &&
+      (!db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='sources' AND name='cancel_event_reminders'",
+        )
+        .get() ||
+        !db
+          .prepare(
+            `SELECT 1 FROM pragma_foreign_key_list('reminders')
+             WHERE "from"='source_id' AND "table"='sources' AND "to"='id' AND on_delete='CASCADE'`,
+          )
+          .get()))
   )
     throw new BackupError("Incomplete native schema.");
   if (
@@ -146,6 +162,21 @@ function verify(db) {
         throw new BackupError("Damaged reminder.");
     }
   }
+  if (
+    version >= 9 &&
+    db
+      .prepare(
+        `SELECT 1 FROM reminders r
+         WHERE r.state='pending' AND r.source_id IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM sources s JOIN originals o USING(id)
+           WHERE s.id=r.source_id AND s.superseded_at IS NULL
+             AND s.kind='document' AND s.source_key GLOB 'loom-sync:calendar:*'
+             AND json_type(o.blob,'$.at')='text'
+         ) LIMIT 1`,
+      )
+      .get()
+  )
+    throw new BackupError("Invalid calendar reminder link.");
 
   for (const { id, blob } of db
     .prepare(

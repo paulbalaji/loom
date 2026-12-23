@@ -262,6 +262,105 @@ test("create rejects damaged pending bodies and dismissed reminder digests", asy
   }
 });
 
+test("version 8 reminders upgrade without inventing calendar links", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const api = await service.start();
+  await api("/reminders", overdue);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("DROP TRIGGER cancel_event_reminders");
+    assert.match(run("create", 1), /Incomplete native schema/);
+    db.exec(`DROP INDEX reminders_by_source;
+      ALTER TABLE reminders DROP COLUMN source_id;
+      PRAGMA user_version=8`);
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  assert.deepEqual(await recovered("/inbox", {}), {
+    items: [{ ...overdue, ready: true }],
+    next: null,
+  });
+});
+
+async function scheduleFerry(api) {
+  const calendar = { provider: "calendar", account: "synthetic@example.test" };
+  const event = {
+    key: "ferry",
+    raw: "Board the ferry",
+    title: "Trip",
+    at: "2099-01-01T10:15:00Z",
+  };
+  const { checkpoint } = await api("/sync/page", {
+    ...calendar,
+    items: [event],
+  });
+  const [{ source_id }] = (await api("/search", { q: "ferry" })).hits;
+  const id = "depart";
+  const { due } = await api("/reminders/event", { id, source_id, minutes: 15 });
+  return {
+    status: { id, due, source_id, ready: false },
+    removal: {
+      ...calendar,
+      expected: checkpoint,
+      items: [],
+      removed: [event.key],
+    },
+  };
+}
+
+test("restored event reminders cancel when the linked revision is removed", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const { status, removal } = await scheduleFerry(await service.start());
+  run("create");
+  await service.crash();
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  const { id } = status;
+  assert.deepEqual(await recovered("/reminders/status", { id }), {
+    ...status,
+    state: "pending",
+  });
+  await recovered("/sync/page", removal);
+  assert.deepEqual(await recovered("/reminders/status", { id }), {
+    ...status,
+    state: "cancelled",
+  });
+  assert.deepEqual(await recovered("/reminders/list", {}), {
+    items: [],
+    next: null,
+  });
+});
+
+test("create rejects pending links to non-calendar or retired sources", async (t) => {
+  const { service, run } = fixture(t);
+  const api = await service.start();
+  const { id } = await api("/sources", note);
+  const { status, removal } = await scheduleFerry(api);
+  await api("/sync/page", removal);
+  await api("/reminders", future);
+  await service.crash();
+  // A cancelled reminder may still point at its retired source.
+  run("create", 0, join(service.cwd, "cancelled.loom"));
+  const db = new DatabaseSync(service.file);
+  try {
+    const link = db.prepare("UPDATE reminders SET source_id=? WHERE id=?");
+    for (const invalid of [id, status.source_id]) {
+      link.run(invalid, future.id);
+      assert.match(run("create", 1), /Invalid calendar reminder link/);
+    }
+  } finally {
+    db.close();
+  }
+});
+
 for (const version of [5, 6, 7])
   test(`version ${version} conversations survive restore without invented confirmations`, async (t) => {
     const { service, restored, run } = fixture(t);
@@ -289,7 +388,7 @@ for (const version of [5, 6, 7])
     await service.crash();
     const db = new DatabaseSync(service.file);
     try {
-      db.exec("DROP TABLE reminders");
+      db.exec("DROP TRIGGER cancel_event_reminders; DROP TABLE reminders");
       if (version === 7)
         assert.match(run("create", 1), /Incomplete native schema/);
       if (version < 7) {
@@ -327,7 +426,7 @@ for (const version of [1, 2, 3, 4])
     const db = new DatabaseSync(service.file);
     try {
       db.exec(
-        "DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
+        "DROP TRIGGER cancel_event_reminders; DROP TABLE reminders; DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
       );
       if (version < 4)
         db.exec(

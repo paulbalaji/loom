@@ -27,6 +27,7 @@ async function run() {
     }
     const reminders = [
       "remind",
+      "remind-event",
       "reminder",
       "reminders",
       "inbox",

@@ -150,7 +150,13 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
     , &args) orelse return error.Sqlite;
     const turns = try db.query(alloc, comptime "SELECT json_group_array(id) FROM (" ++
         @import("archive.zig").affectedTurns("s.kind=? AND s.source_key=?") ++ " ORDER BY t.id)", &args) orelse return error.Sqlite;
-    const confirm = records.digest(try std.mem.concat(alloc, u8, &.{ snapshot, pending_item orelse "", links, turns }));
+    const linked = try db.query(alloc,
+        \\SELECT json_group_array(json_array(id,state)) FROM (
+        \\ SELECT r.id,r.state FROM sources s JOIN reminders r ON r.source_id=s.id
+        \\ WHERE s.kind=? AND s.source_key=? ORDER BY r.id
+        \\)
+    , &args) orelse return error.Sqlite;
+    const confirm = records.digest(try std.mem.concat(alloc, u8, &.{ snapshot, pending_item orelse "", links, turns, linked }));
     if (request.confirm) |value| {
         if (!eq(value, &confirm)) return error.Conflict;
         if (synced) {
@@ -163,10 +169,12 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
     }
     const total = try db.query(alloc, "SELECT json_array_length(?)", &.{links}) orelse return error.Sqlite;
     const turn_count = try db.query(alloc, "SELECT json_array_length(?)", &.{turns}) orelse return error.Sqlite;
+    const linked_count = try db.query(alloc, "SELECT json_array_length(?)", &.{linked}) orelse return error.Sqlite;
     const preview = try records.json(alloc, .{
         .versions = versions,
         .relationships = try std.fmt.parseInt(usize, total, 10),
         .turns = try std.fmt.parseInt(usize, turn_count, 10),
+        .reminders = try std.fmt.parseInt(usize, linked_count, 10),
         .deferred = pending_item != null,
         .confirm = @as(Text, &confirm),
     });
@@ -245,6 +253,7 @@ pub const Api = struct {
         if (eq(path, "/sync/page")) return sync.apply(self.db, alloc, body);
         if (eq(path, "/sync/state")) return sync.state(self.db, alloc, body);
         if (eq(path, "/reminders")) return reminders.create(self.db, alloc, body);
+        if (eq(path, "/reminders/event")) return reminders.event(self.db, alloc, body);
         if (eq(path, "/reminders/status")) return reminders.status(self.db, alloc, body);
         if (eq(path, "/reminders/list")) return reminders.list(self.db, alloc, body, .all);
         if (eq(path, "/inbox")) return reminders.list(self.db, alloc, body, .due);
