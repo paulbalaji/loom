@@ -1,6 +1,6 @@
 // Each pair changes only the preceding question. Both notes are available
 // even when the question mentions just one of their subjects.
-function pair(id, kind, clear, ambiguous, q, facts) {
+export function pair(id, kind, clear, ambiguous, q, facts) {
   const notes = facts.map(({ key, raw }) => ({ key, raw }));
   const candidates = facts.map(({ key, subject, value }) => ({
     key,

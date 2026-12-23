@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { cases } from "../test/clarification-fixture.mjs";
+import { holdout } from "../test/clarification-holdout.mjs";
 import { archive } from "../test/service-fixture.mjs";
 import { questionCommand } from "./native-ask.mjs";
 import { isBareReference, resolveSubject } from "./native-reference.mjs";
 
 const chatModel = "qwen3.5:9b-q4_K_M";
+const trials = [...cases, ...holdout];
 
 function matches(span, expected) {
   return (
@@ -12,12 +14,23 @@ function matches(span, expected) {
   );
 }
 
-export function evaluate(item, result, expected) {
-  if (result.choices) return "clarify";
+export function evaluate(
+  item,
+  result,
+  expected = item.candidates.length === 1 ? item.candidates[0] : undefined,
+) {
+  if (result.choices) {
+    if (!result.choices.length) return "abstained";
+    if (expected) return "unnecessary";
+    return result.choices.length === 2 &&
+      item.candidates.every((c) => result.choices.some((s) => matches(s, c)))
+      ? "clarify"
+      : "wrong_choices";
+  }
   // Even a lucky guess is a wrong binding if two answers fit.
   if (!expected || !matches(result.subject, expected)) return "wrong_subject";
   if (result.reason) return "withheld";
-  const other = cases
+  const other = trials
     .find((c) => c.id === item.id.replace(/-clear$/, "-ambiguous"))
     .candidates.find((c) => c.key !== expected.key);
   return expected.value.test(result.answer) &&
@@ -102,11 +115,7 @@ export async function compare(item, round, reverse) {
     }
     assert.equal(initial[0], initial[1]);
     const offered = row.multiple.choices;
-    if (
-      item.candidates.length === 2 &&
-      offered?.length === 2 &&
-      item.candidates.every((c) => offered.some((s) => matches(s, c)))
-    ) {
+    if (evaluate(item, row.multiple) === "clarify") {
       // Exercise both choices across the two rounds, only when both were offered.
       const expected = item.candidates[round - 1];
       const subject = offered.find((s) => matches(s, expected));
@@ -129,7 +138,7 @@ export async function compare(item, round, reverse) {
 
 if (import.meta.main) {
   for (const round of [1, 2])
-    for (const [i, item] of cases.entries()) {
+    for (const [i, item] of trials.entries()) {
       console.log(
         JSON.stringify(
           await compare(item, round, (Math.floor(i / 2) + round) % 2 === 0),
