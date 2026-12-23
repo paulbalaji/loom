@@ -12,7 +12,7 @@ export function client(key) {
 }
 
 export function loopback(token, port) {
-  return async (path, data) => {
+  return async (path, data, signal) => {
     const response = await fetch("http://127.0.0.1:" + port + path, {
       method: data === undefined ? "GET" : "POST",
       headers: {
@@ -21,12 +21,14 @@ export function loopback(token, port) {
       },
       body: JSON.stringify(data),
       redirect: "error",
+      signal,
     });
-    const value = await response.json();
-    if (!response.ok)
-      throw Object.assign(new Error(value.error ?? "Request failed"), {
-        status: response.status,
-      });
-    return value;
+    if (response.ok) return response.json();
+    // Even a plain-text error from the local server has an HTTP status.
+    const value = await response.json().catch(() => null);
+    signal?.throwIfAborted();
+    throw Object.assign(new Error(value?.error ?? "Request failed"), {
+      status: response.status,
+    });
   };
 }

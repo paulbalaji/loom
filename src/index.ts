@@ -14,7 +14,13 @@ import {
   searchInput,
   type Env,
 } from "./types";
-import { approve, queuedWhatsApp, retryWhatsApp, webhook } from "./whatsapp";
+import {
+  approve,
+  queuedWhatsApp,
+  retryWhatsApp,
+  webhook,
+  whatsAppOps,
+} from "./whatsapp";
 
 function json(value: unknown, status = 200) {
   return Response.json(value, {
@@ -74,6 +80,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
   if (method === "GET") {
     if (/^\/sources\/[a-f0-9]{64}$/.test(path))
       return json(await original(env, path.slice(9)));
+    if (path === "/ops") return json(await env.DB.prepare(whatsAppOps).first());
     if (path === "/inbox") {
       await due(env);
       const [reminders, replies, queued] = await env.DB.batch<

@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+
+const healthy = {
+  queued: 1,
+  exhausted: 0,
+  oldestDueSeconds: 0,
+  oldestExpiredSeconds: 0,
+  uncertain: 0,
+};
+
+// Loaded in the CLI process. Check the request outside fetch so the monitor's
+// transport error handler cannot swallow an assertion failure.
+function mockFetch({ status = 200, body, failure }) {
+  const timeout = AbortSignal.timeout;
+  let deadline;
+  AbortSignal.timeout = (ms) => {
+    const signal = timeout(ms);
+    if (ms === 10000) deadline = signal;
+    return signal;
+  };
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (failure) throw new DOMException("private-transport", failure);
+    return new Response(body, { status });
+  };
+  process.once("exit", () => {
+    assert.equal(calls.length, 1);
+    const [{ url, init }] = calls;
+    const request = new Request(url, init);
+    assert.equal(request.url, "http://127.0.0.1:8787/ops");
+    assert.equal(request.method, "GET");
+    assert.equal(request.redirect, "error");
+    assert.equal(
+      request.headers.get("authorization"),
+      "Bearer synthetic-owner",
+    );
+    assert.ok(deadline);
+    assert.equal(init.signal, deadline);
+  });
+}
+
+function monitor(response, errors = [], metrics) {
+  const preload = `import assert from "node:assert/strict"; (${mockFetch})(${JSON.stringify(response)})`;
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "data:text/javascript," + encodeURIComponent(preload),
+      "scripts/monitor.mjs",
+      "--once",
+    ],
+    { encoding: "utf8", env: { LOOM_TOKEN: "synthetic-owner" }, timeout: 5000 },
+  );
+  assert.equal(stderr, "");
+  assert.equal(status, errors.length ? 1 : 0);
+  assert.doesNotMatch(stdout, /synthetic-owner|private-body|private-transport/);
+  const report = JSON.parse(stdout);
+  assert.equal(stdout, JSON.stringify(report) + "\n");
+  assert.ok(Number.isFinite(Date.parse(report.at)));
+  assert.equal(report.route, "/ops");
+  assert.ok(Number.isFinite(report.durationMs) && report.durationMs >= 0);
+  assert.equal(report.state, errors.length ? "alert" : "ok");
+  assert.deepEqual(report.errors, errors);
+  assert.deepEqual(report.metrics, metrics);
+}
+
+test("monitor --once reads owner-only counters and prints one compact report", () => {
+  monitor(
+    { body: JSON.stringify({ ...healthy, extra: "private-body" }) },
+    [],
+    healthy,
+  );
+  const backlog = { ...healthy, exhausted: 1 };
+  monitor({ body: JSON.stringify(backlog) }, ["exhausted"], backlog);
+});
+
+test("monitor --once classifies HTTP errors independently of their body", () => {
+  monitor({ status: 401, body: "private-body" }, ["auth"]);
+  monitor({ status: 403, body: JSON.stringify({ error: "private-body" }) }, [
+    "auth",
+  ]);
+  monitor({ status: 500, body: "private-body" }, ["http"]);
+});
+
+test("monitor --once classifies failures without printing private details", () => {
+  monitor({ failure: "TimeoutError" }, ["timeout"]);
+  monitor({ failure: "NetworkError" }, ["unreachable"]);
+  monitor({ body: "private-body" }, ["invalid"]);
+  for (const queued of [undefined, -1, 0.5, "private-body"]) {
+    monitor({ body: JSON.stringify({ ...healthy, queued }) }, ["invalid"]);
+  }
+});
