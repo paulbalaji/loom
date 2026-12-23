@@ -20,7 +20,7 @@ const draft = {
 };
 const approved = { supported: true };
 
-function fixture(t) {
+function fixture(t, embeddingInput = message) {
   const events = [],
     queries = [],
     inputs = [],
@@ -39,7 +39,10 @@ function fixture(t) {
     const request = JSON.parse(init.body);
     if (url === "http://127.0.0.1:11434/api/embed") {
       events.push("embed");
-      assert.deepEqual(request, { model: "local-embed", input: [message] });
+      assert.deepEqual(request, {
+        model: "local-embed",
+        input: [embeddingInput],
+      });
       return Response.json({ embeddings: [[0.8, 0.6]] });
     }
     assert.equal(url, "http://127.0.0.1:11434/api/chat");
@@ -61,8 +64,8 @@ function fixture(t) {
   };
 }
 
-function threadFixture(t, turns = []) {
-  const f = fixture(t);
+function threadFixture(t, turns = [], embeddingInput) {
+  const f = fixture(t, embeddingInput);
   const writes = [];
   async function api(path, data) {
     if (path === "/search") return f.api(path, data);
@@ -90,6 +93,11 @@ test("invalid thread commands never read, write or send a prompt", async (t) => 
     ["chat", "gear", message, "{}", "extra"],
     ["chat", "gear", message, '{"chatModel":"remote:cloud"}'],
     ["chat", "gear", message, '{"thread":"other"}'],
+    ["chat", "gear", message, '{"followUp":true}'],
+    ["chat", "gear", message, '{"followUp":true,"embedModel":"local"}'],
+    ["chat", "gear", message, '{"followUp":"true","chatModel":"local"}'],
+    ["chat", "gear", message, '{"followUp":false,"chatModel":"local"}'],
+    ["ask", message, '{"followUp":true,"chatModel":"local"}'],
     ["ask", message, "{}", "extra"],
     ["threads", "gear", "extra"],
     ["history", "gear", "7", "extra"],
@@ -193,6 +201,115 @@ test("chat gives only recent dialogue to the selected model and saves every sear
     },
   ]);
   assert.equal(result.id, 7);
+});
+
+const followUp = "Where is it now?";
+const followOptions = JSON.stringify({
+  ...chat,
+  followUp: true,
+  embedModel: "local-embed",
+});
+
+test("an explicit follow-up uses one subject throughout while saving the original question", async (t) => {
+  const subject = "the helmet";
+  const clarified = subject + ": " + followUp;
+  const turns = [
+    { id: 1, question: "What about the bike?", answer: "In the garage." },
+    { id: 2, question: message, answer: "A previous reply." },
+  ];
+  const { command, events, replies, queries, inputs, writes } = threadFixture(
+    t,
+    turns,
+    clarified,
+  );
+  replies.push({ subject }, draft, approved);
+  const result = await command("chat", "gear", followUp, followOptions);
+  assert.equal(result.subject, subject);
+  assert.equal(result.status, "answered");
+  assert.deepEqual(events, [
+    "/threads/history",
+    "chat",
+    "embed",
+    "/search",
+    "chat",
+    "chat",
+    "/threads/append",
+  ]);
+  assert.deepEqual(inputs[0], { previous: message, latest: followUp });
+  assert.deepEqual(queries[0], {
+    q: clarified,
+    limit: 5,
+    embedding: { model: "local-embed", vector: [0.8, 0.6] },
+  });
+  assert.equal(inputs[1].question, clarified);
+  assert.equal(inputs[2].question, clarified);
+  assert.equal(writes[0].question, followUp);
+  assert.equal(writes[0].subject, subject);
+  assert.equal(writes[0].head, 2);
+  assert.deepEqual(writes[0].embedding, queries[0].embedding);
+  assert.deepEqual(writes[0].inputs, [hit.id]);
+});
+
+test("unresolved references stop before embedding, search or storage", async (t) => {
+  const turns = [];
+  const { command, events, replies } = threadFixture(t, turns);
+  const run = () => command("chat", "gear", followUp, followOptions);
+  await assert.rejects(run(), /repeat the subject/i);
+  assert.deepEqual(events.splice(0), ["/threads/history"]);
+  turns.push({
+    id: 7,
+    question: "Where did They put it?",
+    answer: "In the shed.",
+  });
+  for (const reply of [
+    {},
+    { subject: "They" },
+    { subject: "it" },
+    { subject: "the shed" },
+  ]) {
+    replies.push(reply);
+    await assert.rejects(run(), /repeat the subject/i);
+    assert.deepEqual(events.splice(0), ["/threads/history", "chat"]);
+  }
+  replies.push(null);
+  await assert.rejects(run(), /model unavailable/i);
+  assert.deepEqual(events, ["/threads/history", "chat"]);
+});
+
+test("follow-up conflicts withhold the drafted answer without retrying a changed thread", async (t) => {
+  const { api, replies, events } = fixture(t);
+  const subject = "helmet";
+  replies.push({ subject }, draft, approved);
+  const client = async (path, data) => {
+    if (path === "/search") return api(path, data);
+    events.push(path);
+    if (path === "/threads/history")
+      return {
+        head: 8,
+        turns: [{ id: 8, question: message, answer: "Previous." }],
+      };
+    assert.equal(path, "/threads/append");
+    assert.equal(data.head, 8);
+    assert.equal(data.subject, subject);
+    throw new Error("Conflict");
+  };
+  await assert.rejects(
+    questionCommand(client, [
+      "chat",
+      "gear",
+      followUp,
+      JSON.stringify({ ...chat, followUp: true }),
+    ]),
+    /Conflict/,
+  );
+  assert.deepEqual(events, [
+    "/threads/history",
+    "chat",
+    "/search",
+    "chat",
+    "chat",
+    "/threads/append",
+  ]);
 });
 
 test("chat aborts on transport failure and withholds answers when saving fails", async (t) => {

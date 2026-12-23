@@ -5,6 +5,10 @@ const reference =
   /\b(?:it|its|they|them|their|theirs|he|him|his|she|her|hers|this|that|these|those|there)\b/i;
 const choice = z.strictObject({ subject: z.string().min(1) });
 
+export function isBareReference(subject) {
+  return reference.exec(subject)?.[0] === subject;
+}
+
 // Only a name copied from the preceding user question can expand the query.
 // A generated answer or a passage is never a source for this step.
 export async function resolveSubject(model, priorQuestion, question) {

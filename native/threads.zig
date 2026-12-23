@@ -38,7 +38,7 @@ pub fn history(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\ 'total',(SELECT count(*) FROM turns WHERE thread=?1),
         \\ 'next',CASE WHEN (SELECT count(*) FROM page)>10 THEN min(id) END,
         \\ 'turns',json_group_array(json_object(
-        \\ 'id',id,'created_at',created_at,'question',question,'answer',answer,
+        \\ 'id',id,'created_at',created_at,'question',question,'subject',subject,'answer',answer,
         \\ 'status',status,'model',model,'citations',json(citations),
         \\ 'inputs',json((SELECT json_group_array(passage_id) FROM
         \\   (SELECT passage_id FROM turn_inputs WHERE turn_id=t.id ORDER BY position))))))
@@ -151,9 +151,9 @@ pub fn append(db: *Archive, alloc: Allocator, body: Text) !Text {
     const current = try std.json.parseFromSliceLeaky(struct { hits: []const Hit }, alloc, result, .{ .ignore_unknown_fields = true });
     try checkEvidence(turn, current.hits);
     const id = try db.query(alloc,
-        \\INSERT INTO turns(thread,question,answer,status,model,citations)
-        \\ VALUES(?,?,?,?,nullif(?,''),?) RETURNING id
-    , &.{ turn.thread, turn.question, turn.answer, turn.status, turn.model orelse "", try records.json(alloc, turn.citations) }) orelse return error.Sqlite;
+        \\INSERT INTO turns(thread,question,answer,status,model,citations,subject)
+        \\ VALUES(?,?,?,?,nullif(?,''),?,nullif(?,'')) RETURNING id
+    , &.{ turn.thread, turn.question, turn.answer, turn.status, turn.model orelse "", try records.json(alloc, turn.citations), turn.subject orelse "" }) orelse return error.Sqlite;
     try db.run(
         \\INSERT INTO turn_inputs(turn_id,passage_id,position) SELECT ?1,value,key FROM json_each(?2)
     , &.{ id, try records.json(alloc, turn.inputs) });

@@ -86,9 +86,22 @@ test("restore recovers committed WAL history, citations and aliases without cred
     citations: [{ source_id: current.id, ordinal: 0, quote: "Willow Wharf" }],
     inputs: [expected.hits[0].id],
   });
+  const follow = await api("/threads/append", {
+    thread,
+    head,
+    question: "Which wharf is it?",
+    subject: "Willow trip",
+    answer: "Willow Wharf",
+    status: "answered",
+    model: "fixture",
+    citations: [{ source_id: current.id, ordinal: 0, quote: "Willow Wharf" }],
+    inputs: [expected.hits[0].id],
+  });
   const history = await api("/threads/history", { thread });
-  assert.equal(history.head, head);
+  assert.equal(history.head, follow.id);
   assert.equal(history.turns[0].question, question);
+  assert.equal(history.turns[0].subject, null);
+  assert.equal(history.turns[1].subject, "Willow trip");
   await service.crash();
   assert.ok(statSync(service.file + "-wal").size > 0);
 
@@ -138,6 +151,39 @@ test("restore recovers committed WAL history, citations and aliases without cred
     next: null,
     turns: [],
   });
+});
+
+test("version 5 conversations survive restore without inferred subjects", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const api = await service.start();
+  const thread = "trip";
+  const turn = {
+    thread,
+    head: 0,
+    question: "When?",
+    answer: "No evidence.",
+    status: "insufficient",
+    model: null,
+    citations: [],
+    inputs: [],
+  };
+  const { id } = await api("/threads/append", turn);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("ALTER TABLE turns DROP COLUMN subject; PRAGMA user_version=5");
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  const saved = await recovered("/threads/history", { thread });
+  assert.equal(saved.head, id);
+  assert.equal(saved.turns[0].question, turn.question);
+  assert.equal(saved.turns[0].subject, null);
 });
 
 for (const version of [1, 2, 3, 4])

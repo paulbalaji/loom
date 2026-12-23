@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { archive } from "./service-fixture.mjs";
 
@@ -24,7 +25,8 @@ async function prior(api, question, name = thread) {
 }
 
 test("replay checks every resolved input while retaining the original follow-up", async (t) => {
-  const api = await archive(t).start();
+  const service = archive(t);
+  let api = await service.start();
   const ferry = await api("/sources", {
     kind: "note",
     key: "ferry",
@@ -78,8 +80,12 @@ test("replay checks every resolved input while retaining the original follow-up"
     question: longQuestion,
   });
   const { id } = await append(api, turn);
-  const saved = (await history(api)).turns.at(-1);
+  await service.crash();
+  api = await service.start();
+  const [original, saved] = (await history(api)).turns;
+  assert.equal(original.subject, null);
   assert.equal(saved.question, question);
+  assert.equal(saved.subject, subject);
   assert.deepEqual(saved.inputs, turn.inputs);
   await append(api, turn, 409);
   await append(api, { ...turn, head: id }, 400);
@@ -88,6 +94,24 @@ test("replay checks every resolved input while retaining the original follow-up"
   await api("/sources", { ...train, raw: "The train will leave at noon." });
   assert.equal((await history(api)).head, head);
   await append(api, turn, 409);
+});
+
+test("a v5 upgrade preserves existing turns without inventing a subject", async (t) => {
+  const service = archive(t);
+  const api = await service.start();
+  await prior(api, "Where is the Cedar ferry?");
+  const original = await history(api);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("ALTER TABLE turns DROP COLUMN subject");
+    service.refuse();
+    db.exec("PRAGMA user_version=5");
+  } finally {
+    db.close();
+  }
+  const upgraded = await service.start();
+  assert.deepEqual(await history(upgraded), original);
 });
 
 test("subject requires a bounded exact span in the same thread's latest question", async (t) => {
@@ -138,4 +162,56 @@ test("subject requires a bounded exact span in the same thread's latest question
   );
   await append(api, { ...turn, subject: limit });
   assert.equal((await history(api)).total, 2);
+});
+
+test("paired runner uses one clarified question for search, generation, review and append", async (t) => {
+  const { compare } = await import("../scripts/bench-followups.mjs");
+  const { cases } = await import("./followup-fixture.mjs");
+  const item = cases[0];
+  const calls = [];
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url !== "http://127.0.0.1:11434/api/chat") {
+      assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\//);
+      if (url.endsWith("/search")) calls.push(["search", body.q]);
+      if (url.endsWith("/threads/append") && body.subject)
+        calls.push(["append", body.question, body.subject]);
+      return original(url, init);
+    }
+    assert.equal(body.think, false);
+    const input = JSON.parse(body.messages.at(-1).content);
+    let reply;
+    if (input.previous) {
+      calls.push(["resolve", input.previous, input.latest]);
+      reply = { subject: "valley coach" };
+    } else if (input.support) {
+      calls.push(["review", input.question]);
+      reply = { supported: true };
+    } else {
+      calls.push(["propose", input.question]);
+      const note = input.evidence.find((h) => h.body.includes("11:25"));
+      reply = note
+        ? {
+            answer: "11:25",
+            support: [{ number: note.number, quote: "11:25" }],
+          }
+        : {};
+    }
+    return Response.json({ message: { content: JSON.stringify(reply) } });
+  });
+  const row = await compare(item, true);
+  assert.equal(row.candidate.outcome, "correct");
+  assert.equal(row.baseline.outcome, "withheld");
+  const resolved = "valley coach: " + item.q;
+  assert.deepEqual(calls, [
+    ["search", item.prior[0]],
+    ["resolve", item.prior[0], item.q],
+    ["search", resolved],
+    ["propose", resolved],
+    ["review", resolved],
+    ["append", item.q, "valley coach"],
+    ["search", item.q],
+    ["propose", item.q],
+  ]);
 });

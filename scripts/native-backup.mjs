@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2, 3, 4, 5].includes(version)
+    ![1, 2, 3, 4, 5, 6].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -85,7 +85,8 @@ function verify(db) {
   if (version >= 5) {
     tables.set(
       "turns",
-      "id,thread,question,answer,status,model,citations,created_at",
+      "id,thread,question,answer,status,model,citations,created_at" +
+        (version >= 6 ? ",subject" : ""),
     );
     tables.set("turn_inputs", "turn_id,passage_id,position");
   }

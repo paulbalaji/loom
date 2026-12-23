@@ -3,6 +3,7 @@ import { z } from "zod";
 import { answer } from "../src/models.ts";
 import { chatInput } from "../src/types.ts";
 import { queryEmbedding } from "./native-embeddings.mjs";
+import { isBareReference, resolveSubject } from "./native-reference.mjs";
 
 const localModel = z
   .string()
@@ -13,6 +14,7 @@ const localModel = z
 const settings = z.strictObject({
   chatModel: localModel.optional(),
   embedModel: localModel.optional(),
+  followUp: z.literal(true).optional(),
 });
 
 function threadName(name) {
@@ -71,8 +73,12 @@ export function ask(api, message, options = {}) {
 async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
-    throw new Error("Expected optional local chatModel and embedModel names");
-  const { chatModel, embedModel } = parsed.data;
+    throw new Error(
+      "Expected optional local chatModel, embedModel and followUp flag set to true",
+    );
+  const { chatModel, embedModel, followUp } = parsed.data;
+  if (followUp && (!thread || !chatModel))
+    throw new Error("followUp requires chat with a local chatModel");
   const chat = chatInput.safeParse({
     message,
     provider: chatModel ? "ollama" : "extract",
@@ -85,9 +91,23 @@ async function question(api, message, options, thread) {
       "Expected a question of at most 4000 UTF-8 bytes without NUL",
     );
   const prior = thread ? await api("/threads/history", { thread }) : null;
-  const query = { q, limit: 5 };
+  let subject;
+  if (followUp) {
+    try {
+      subject = await resolveSubject(
+        chatModel,
+        prior.turns.at(-1)?.question,
+        q,
+      );
+    } catch {
+      throw new Error("Local chat model unavailable");
+    }
+    if (!subject || isBareReference(subject))
+      throw new Error("Repeat the subject in your question and omit followUp");
+  }
+  const query = { q: subject ? subject + ": " + q : q, limit: 5 };
   if (embedModel) {
-    const embedding = await queryEmbedding(embedModel, q);
+    const embedding = await queryEmbedding(embedModel, query.q);
     if (embedding) query.embedding = embedding;
   }
   const { hits, semantic } = await api("/search", query);
@@ -95,7 +115,7 @@ async function question(api, message, options, thread) {
   try {
     response = await answer(
       { OLLAMA_CHAT_MODEL: chatModel },
-      chat.data,
+      { ...chat.data, message: query.q },
       hits,
       chatModel && prior
         ? prior.turns
@@ -117,6 +137,7 @@ async function question(api, message, options, thread) {
       thread,
       head: prior.head,
       question: q,
+      ...(subject && { subject }),
       model: chatModel ?? null,
       status: response.status,
       answer: response.answer,
@@ -126,7 +147,7 @@ async function question(api, message, options, thread) {
     });
     if (!Number.isSafeInteger(id) || id < 1)
       throw new Error("Could not confirm the saved turn");
-    return { ...result, thread, id };
+    return { ...result, thread, id, ...(subject && { subject }) };
   }
   if (response.status === "answered") {
     // Generation can take seconds. Recheck every input, even uncited context,

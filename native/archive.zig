@@ -117,6 +117,11 @@ const schema_v5 =
     \\ WHEN NEW.superseded_at IS NOT NULL
 ++ invalidate ++ "CREATE TRIGGER invalidate_turns_on_delete BEFORE DELETE ON sources" ++ invalidate ++ "PRAGMA user_version=5;";
 
+const schema_v6 =
+    \\ALTER TABLE turns ADD COLUMN subject TEXT;
+    \\PRAGMA user_version=6;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -142,7 +147,7 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5,6)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
@@ -152,13 +157,14 @@ pub const Archive = struct {
             \\   AND (user_version<5 OR ((SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('turns','turn_inputs'))=2
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='sources'
             \\     AND name IN ('invalidate_turns_on_edit','invalidate_turns_on_delete'))=2))
+            \\   AND (user_version<6 OR EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='subject' AND type='TEXT'))
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         const version = if (std.mem.eql(u8, state, "empty")) 0 else try std.fmt.parseInt(usize, state, 10);
-        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5 };
+        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5, schema_v6 };
         for (migrations[version..]) |migration| try self.exec(migration);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
@@ -365,7 +371,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=6");
+    try db.exec("PRAGMA user_version=7");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
