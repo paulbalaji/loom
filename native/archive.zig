@@ -48,6 +48,22 @@ const schema =
     \\END;
 ;
 
+const schema_v2 =
+    \\CREATE TABLE sync_state(provider TEXT NOT NULL,account TEXT NOT NULL,checkpoint TEXT NOT NULL,PRIMARY KEY(provider,account));
+    \\CREATE TABLE sync_exclusions(source_key TEXT PRIMARY KEY NOT NULL);
+    \\CREATE TABLE sync_deferred(
+    \\  source_key TEXT PRIMARY KEY NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL,
+    \\  remote_id TEXT NOT NULL, reason TEXT NOT NULL, attempts INTEGER NOT NULL
+    \\);
+    \\CREATE INDEX deferred_by_account ON sync_deferred(provider,account,remote_id);
+    \\CREATE TABLE embeddings(
+    \\  passage_id INTEGER NOT NULL REFERENCES passages(id) ON DELETE CASCADE,
+    \\  model TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(passage_id,model)
+    \\);
+    \\CREATE INDEX embeddings_by_model ON embeddings(model,passage_id);
+    \\PRAGMA user_version=2;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -64,6 +80,8 @@ pub const Archive = struct {
             sqlite3_busy_timeout(self.db, 5000) != 0) return error.Sqlite;
         try self.exec("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;");
 
+        try @import("semantic.zig").register(self.db);
+
         // Serialize initialization and never change a foreign file's journal mode.
         try self.exec("BEGIN IMMEDIATE");
         const alloc = std.heap.page_allocator;
@@ -71,15 +89,18 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version=1
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
-            \\ THEN 'loom' END
+            \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
+            \\      AND name IN ('sync_state','sync_exclusions','sync_deferred','embeddings'))=4)
+            \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         if (std.mem.eql(u8, state, "empty")) try self.exec(schema);
+        if (!std.mem.eql(u8, state, "2")) try self.exec(schema_v2);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
         defer alloc.free(journal);
@@ -139,13 +160,19 @@ pub const Archive = struct {
     pub fn put(self: *Archive, alloc: Allocator, id: []const u8, blob: []const u8, kind: []const u8, key: []const u8, passages: []const u8) !bool {
         try self.exec("BEGIN IMMEDIATE");
         errdefer self.exec("ROLLBACK") catch {};
+        const inserted = try self.putInTransaction(alloc, id, blob, kind, key, passages);
+        try self.exec("COMMIT");
+        return inserted;
+    }
+
+    /// The caller commits the complete page together with its checkpoint.
+    pub fn putInTransaction(self: *Archive, alloc: Allocator, id: []const u8, blob: []const u8, kind: []const u8, key: []const u8, passages: []const u8) !bool {
         if (try self.query(alloc,
             \\SELECT CASE WHEN kind=?2 AND source_key=?3 AND blob=?4 THEN 'same' ELSE 'conflict' END
             \\FROM sources LEFT JOIN originals USING(id) WHERE id=?1
         , &.{ id, kind, key, blob })) |prior| {
             defer alloc.free(prior);
             if (!std.mem.eql(u8, prior, "same")) return error.SourceConflict;
-            try self.exec("COMMIT");
             return false;
         }
         // Preserve half-open version intervals across clock rollback and same-ms edits.
@@ -167,7 +194,6 @@ pub const Archive = struct {
             \\ json_extract(value,'$.ends') FROM json_each(?3) WHERE json_type(?3)='array'
         , &.{ id, at, passages });
         if (sqlite3_changes(self.db) == 0) return error.InvalidPassages;
-        try self.exec("COMMIT");
         return true;
     }
 };
@@ -263,7 +289,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=2");
+    try db.exec("PRAGMA user_version=3");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));

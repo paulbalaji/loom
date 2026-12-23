@@ -16,6 +16,17 @@ LOOM_EVAL_MODEL=all-minilm node --test test/retrieval.test.mjs
 
 Only the evaluation worker forwards embedding requests to `http://127.0.0.1:11434/api/embed`. The run checks the number of passages indexed and fails on a fallback to keyword-only search. Hybrid retrieval uses the production ranking. For semantic-only retrieval the fixture clears its own disposable FTS index after the hybrid run. This keeps the same embeddings, model filter, visibility checks and cosine threshold.
 
+## Native comparison
+
+Build the [Zig service](native-service.md) and run `node --test test/retrieval.test.mjs test/native-retrieval.mjs`. Both tests use the same synthetic source history, filters, questions and scoring. Each creates a disposable archive. Set `LOOM_EVAL_MODEL` only to opt in to sending this synthetic corpus and queries to an installed local Ollama model. A native hybrid run fails if it falls back to keyword search.
+
+| Keyword recall@5, 9 answerable questions | Worker | Zig service |
+| --- | ---: | ---: |
+| Without filters | 0.444 | 0.444 |
+| With known entity or time filters | 0.667 | 0.667 |
+
+Both returned no hits on one of the two unsupported questions. Both missed questions 5 through 7 even with filters. These are keyword results. The default semantic tests use controlled vectors to exercise ranking and recovery, so they cannot establish model quality.
+
 ## Interpreting the output
 
 The fixture contains 12 current passages and one superseded version. Each source has one passage. It indexes the original recital venue before correcting it and replaying the old version. Retrieving the old ID fails the test.

@@ -11,7 +11,17 @@ const api = native
 
 async function run() {
   if (native) {
+    const files = new Map([
+      ["sync-page", "/sync/page"],
+      ["sync-state", "/sync/state"],
+      ["sync-deferred", "/sync/deferred"],
+      ["sync-retry", "/sync/retry"],
+      ["embedding", "/embeddings"],
+    ]);
     const commands = [
+      ...files.keys(),
+      "index",
+      "hybrid",
       "briefing",
       "import",
       "remember",
@@ -22,6 +32,27 @@ async function run() {
     ];
     if (!commands.includes(command))
       throw new Error("Native commands are " + commands.join(", "));
+    if (files.has(command)) {
+      if (!arg || extra !== undefined)
+        throw new Error("Expected one JSON file");
+      let data;
+      try {
+        data = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(arg)),
+        );
+      } catch {
+        throw new Error("Could not read UTF-8 JSON file");
+      }
+      if (!data || Array.isArray(data) || typeof data !== "object")
+        throw new Error("Expected a JSON object");
+      return api(files.get(command), data);
+    }
+    if (command === "index" || command === "hybrid") {
+      const { indexBatch, hybrid } = await import("./native-embeddings.mjs");
+      return command === "index"
+        ? indexBatch(api, arg)
+        : hybrid(api, arg, extra, JSON.parse(options ?? "{}"));
+    }
   }
   switch (command) {
     case "briefing": {

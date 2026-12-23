@@ -1,0 +1,50 @@
+import { embed } from "../src/models.ts";
+
+function checkModel(model) {
+  if (
+    !model ||
+    model.trim() !== model ||
+    Buffer.byteLength(model) > 256 ||
+    model.includes("\0")
+  )
+    throw new Error("Expected a local embedding model name");
+}
+
+export async function indexBatch(api, model) {
+  checkModel(model);
+  const { items, more } = await api("/embeddings/pending", { model });
+  if (!items.length) return { indexed: 0, more };
+  let vectors;
+  try {
+    vectors = await embed(
+      model,
+      items.map((p) => p.title + "\n" + p.body),
+    );
+  } catch {
+    throw new Error(
+      "Local embedding model unavailable. Retry the same command to resume.",
+    );
+  }
+  // Commit each passage independently. A retry only receives missing rows.
+  for (const [i, { source_id, ordinal }] of items.entries()) {
+    await api("/embeddings", { source_id, ordinal, model, vector: vectors[i] });
+  }
+  return { indexed: items.length, more };
+}
+
+export async function hybrid(api, model, q, filters = {}) {
+  checkModel(model);
+  if (!q?.trim()) throw new Error("Expected a search query");
+  let vector;
+  try {
+    [vector] = await embed(model, [q]);
+  } catch {
+    const result = await api("/search", {
+      ...filters,
+      q,
+      embedding: undefined,
+    });
+    return { ...result, semantic: "unavailable" };
+  }
+  return api("/search", { ...filters, q, embedding: { model, vector } });
+}

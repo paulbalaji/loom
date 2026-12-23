@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Failure, type Chat, type Env } from "./types";
+import { Failure, type Chat, type Env } from "./types.ts";
 import type { Hit } from "./memory";
 
 async function post(

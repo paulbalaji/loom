@@ -14,6 +14,43 @@ import {
   identity,
 } from "./service-fixture.mjs";
 
+test("a failed migration rolls back all schema changes and can be retried", async (t) => {
+  const service = archive(t);
+  const api = await service.start();
+  const { id } = await api("/sources", note);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    // Recreate v1 and force a collision on the last table of the upgrade.
+    db.exec(
+      "DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; DROP TABLE embeddings; PRAGMA user_version=1; CREATE TABLE embeddings(dummy)",
+    );
+    service.refuse();
+    assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) n FROM sqlite_schema WHERE name LIKE 'sync_%'",
+        )
+        .get().n,
+      0,
+    );
+    db.exec("DROP TABLE embeddings");
+  } finally {
+    db.close();
+  }
+  const recovered = await service.start();
+  assert.equal(
+    (await recovered("/search", { q: "Cedar" })).hits[0].source_id,
+    id,
+  );
+  assert.equal(
+    (await recovered("/embeddings/pending", { model: "demo" })).items[0]
+      .source_id,
+    id,
+  );
+});
+
 test("unsafe startup leaves existing files intact", (t) => {
   const { cwd, file, refuse } = archive(t);
   refuse({ LOOM_TOKEN: undefined });

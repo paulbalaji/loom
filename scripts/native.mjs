@@ -26,6 +26,9 @@ if (process.argv[2] === "service") {
   const args = [
     "native/main.zig",
     "native/private.c",
+    ...headers,
+    "-DSQLITE_CORE",
+    "native/sqlite.c",
     "-lc",
     ...(sqlite ? ["-L" + sqlite + "/lib"] : []),
     "-lsqlite3",

@@ -4,32 +4,48 @@ const Text = []const u8;
 const whitespace = " \t\r\n";
 
 // Zig permits byte arrays for strings and numeric strings for integers.
-// The HTTP API accepts only text fields, a numeric limit and lists of names.
+// Validate token types and bound lists before asking the typed parser to allocate.
 fn validateShape(alloc: Allocator, body: Text) !void {
     var scanner = std.json.Scanner.initCompleteInput(alloc, body);
     defer scanner.deinit();
+    try validateObject(&scanner, alloc, true);
+    if (try scanner.next() != .end_of_document) return error.InvalidInput;
+}
+
+fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !void {
     if (try scanner.next() != .object_begin) return error.InvalidInput;
     while (try scanner.peekNextTokenType() == .string) {
         const name = switch (try scanner.nextAlloc(alloc, .alloc_if_needed)) {
             inline .string, .allocated_string => |v| v,
             else => return error.InvalidInput,
         };
-        if (std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
+        if (root and std.mem.eql(u8, name, "embedding")) {
+            try validateObject(scanner, alloc, false);
+            continue;
+        }
+        const items = root and (std.mem.eql(u8, name, "items") or std.mem.eql(u8, name, "deferred"));
+        const vector = std.mem.eql(u8, name, "vector");
+        if (items or vector or std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
             if (try scanner.next() != .array_begin) return error.InvalidInput;
+            const max: usize = if (items) 10 else if (vector) 8192 else 32;
+            const element: std.json.TokenType = if (items) .object_begin else if (vector) .number else .string;
             var n: usize = 0;
-            while (try scanner.peekNextTokenType() == .string) {
-                if (n == 32) return error.InvalidInput;
-                try scanner.skipValue();
+            while (try scanner.peekNextTokenType() == element) {
+                if (n == max) return error.InvalidInput;
+                if (items) try validateObject(scanner, alloc, false) else try scanner.skipValue();
                 n += 1;
             }
             if (try scanner.next() != .array_end) return error.InvalidInput;
         } else {
-            const expected: std.json.TokenType = if (std.mem.eql(u8, name, "limit")) .number else .string;
-            if (try scanner.peekNextTokenType() != expected) return error.InvalidInput;
+            const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal");
+            const actual = try scanner.peekNextTokenType();
+            const nullable = root and std.mem.eql(u8, name, "expected") and actual == .null;
+            const expected: std.json.TokenType = if (numeric) .number else .string;
+            if (actual != expected and !nullable) return error.InvalidInput;
             try scanner.skipValue();
         }
     }
-    if (try scanner.next() != .object_end or try scanner.next() != .end_of_document) return error.InvalidInput;
+    if (try scanner.next() != .object_end) return error.InvalidInput;
 }
 
 pub fn parse(comptime T: type, alloc: Allocator, body: Text) !T {
@@ -99,7 +115,11 @@ pub const Source = struct {
     entities: []const Text = &.{},
 
     pub fn fromJson(alloc: Allocator, body: Text) !Source {
-        var s = try parse(Source, alloc, body);
+        return validated(try parse(Source, alloc, body), alloc);
+    }
+
+    pub fn validated(input: Source, alloc: Allocator) !Source {
+        var s = input;
         try kind(s.kind);
         s.key = try label(s.key);
         if (std.mem.startsWith(u8, s.key, "loom-sync:")) return error.InvalidInput;

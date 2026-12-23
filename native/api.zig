@@ -1,4 +1,6 @@
 const std = @import("std");
+const semantic = @import("semantic.zig");
+const sync = @import("sync.zig");
 const records = @import("records.zig");
 const Archive = @import("archive.zig").Archive;
 const Allocator = std.mem.Allocator;
@@ -16,6 +18,7 @@ const Search = struct {
     until: ?Text = null,
     asOf: ?Text = null,
     limit: u8 = 6,
+    embedding: ?semantic.Embedding = null,
 };
 
 // Bind the complete expression as one parameter. User text is never FTS syntax.
@@ -40,8 +43,9 @@ fn keywords(alloc: Allocator, q: Text) !Text {
     return alloc.print("\"{s}\"", .{try std.mem.join(alloc, "\" OR \"", words.items)});
 }
 
-const select =
-    \\SELECT json_object('semantic','off','hits',json_group_array(json_object(
+const select = "SELECT json_object('semantic','off'," ++ hits;
+pub const hits =
+    \\'hits',json_group_array(json_object(
     \\ 'id',id,'source_id',source_id,'ordinal',ordinal,'kind',kind,'source_key',source_key,
     \\ 'recorded_at',recorded_at,'starts',starts,'ends',ends,'title',title,'body',body,'entities',json(entities))))
     \\FROM (SELECT p.id,p.source_id,p.ordinal,s.kind,s.source_key,s.recorded_at,p.starts,p.ends,p.title,p.body,p.entities
@@ -77,8 +81,27 @@ fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
         try alloc.print("{d}", .{s.limit}),
         if (q.len > 0) try keywords(alloc, q) else "",
     };
-    const hits = if (q.len > 0) try db.query(alloc, matched, &params) else try db.query(alloc, browse, params[0..6]);
-    return hits orelse error.Sqlite;
+    if (s.embedding) |embedding| return semantic.search(db, alloc, embedding, params, scope);
+    const result = if (q.len > 0) try db.query(alloc, matched, &params) else try db.query(alloc, browse, params[0..6]);
+    return result orelse error.Sqlite;
+}
+
+// Missing rows are the indexing queue. A failed client leaves the same
+// immutable passages pending, and erasure removes pending work by definition.
+fn pending(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const request = try records.parse(struct { model: Text }, alloc, body);
+    const model = try records.label(request.model);
+    return try db.query(alloc,
+        \\WITH todo AS (
+        \\ SELECT p.id,p.source_id,p.ordinal,p.title,p.body FROM passages p
+        \\ WHERE NOT EXISTS(SELECT 1 FROM embeddings e WHERE e.passage_id=p.id AND e.model=?1)
+        \\ ORDER BY p.id LIMIT 17
+        \\)
+        \\SELECT json_object('items',json_group_array(json_object(
+        \\ 'source_id',source_id,'ordinal',ordinal,'title',title,'body',body)),
+        \\ 'more',json(CASE WHEN (SELECT count(*) FROM todo)>16 THEN 'true' ELSE 'false' END))
+        \\FROM (SELECT * FROM todo ORDER BY id LIMIT 16)
+    , &.{model}) orelse error.Sqlite;
 }
 
 fn identity(db: *Archive, alloc: Allocator, body: Text) !Text {
@@ -111,16 +134,24 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
     , &args) orelse return error.Sqlite;
     const count = try db.query(alloc, "SELECT count(*) FROM sources WHERE kind=? AND source_key=?", &args) orelse return error.Sqlite;
     const versions = try std.fmt.parseInt(usize, count, 10);
-    if (versions == 0) return error.NotFound;
-    const confirm = records.digest(snapshot);
+    const synced = eq(request.kind, "document") and std.mem.startsWith(u8, key, "loom-sync:");
+    const pending_item = if (synced) try db.query(alloc,
+        \\SELECT json_array(source_key,reason,attempts) FROM sync_deferred WHERE source_key=?
+    , &.{key}) else null;
+    if (versions == 0 and pending_item == null) return error.NotFound;
+    const confirm = records.digest(if (pending_item) |item| try std.mem.concat(alloc, u8, &.{ snapshot, item }) else snapshot);
     if (request.confirm) |value| {
         if (!eq(value, &confirm)) return error.Conflict;
+        if (synced) {
+            try db.run("DELETE FROM sync_deferred WHERE source_key=?", &.{key});
+            try db.run("INSERT OR IGNORE INTO sync_exclusions(source_key) VALUES(?)", &.{key});
+        }
         try db.run("DELETE FROM sources WHERE kind=? AND source_key=?", &args);
         try db.exec("COMMIT");
         return records.json(alloc, .{ .deleted = true, .versions = versions });
     }
     try db.exec("COMMIT");
-    return records.json(alloc, .{ .versions = versions, .confirm = @as(Text, &confirm) });
+    return records.json(alloc, .{ .versions = versions, .deferred = pending_item != null, .confirm = @as(Text, &confirm) });
 }
 
 fn original(db: *Archive, alloc: Allocator, id: Text) !Text {
@@ -150,6 +181,12 @@ pub const Api = struct {
             const inserted = try self.db.put(alloc, &id, blob, source.kind, source.key, chunks.bytes);
             return records.json(alloc, .{ .id = @as(Text, &id), .inserted = inserted, .passages = chunks.count });
         }
+        if (eq(path, "/embeddings/pending")) return pending(self.db, alloc, body);
+        if (eq(path, "/embeddings")) return semantic.put(self.db, alloc, body);
+        if (eq(path, "/sync/deferred")) return sync.deferred(self.db, alloc, body);
+        if (eq(path, "/sync/retry")) return sync.retry(self.db, alloc, body);
+        if (eq(path, "/sync/page")) return sync.apply(self.db, alloc, body);
+        if (eq(path, "/sync/state")) return sync.state(self.db, alloc, body);
         if (eq(path, "/briefing")) return @import("briefing.zig").briefing(self.db, alloc, body);
         if (eq(path, "/search")) return search(self.db, alloc, body);
         if (eq(path, "/identity")) return identity(self.db, alloc, body);

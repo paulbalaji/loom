@@ -1,0 +1,154 @@
+const std = @import("std");
+const Archive = @import("archive.zig").Archive;
+const records = @import("records.zig");
+const Allocator = std.mem.Allocator;
+const Text = []const u8;
+
+const Binding = struct {
+    provider: Text,
+    account: Text,
+
+    fn validate(self: Binding) !void {
+        if (!std.mem.eql(u8, self.provider, "gmail") and !std.mem.eql(u8, self.provider, "calendar")) return error.InvalidInput;
+        if ((try records.label(self.account)).len != self.account.len) return error.InvalidInput;
+    }
+};
+
+const Item = struct {
+    key: Text,
+    raw: Text,
+    title: ?Text = null,
+    at: ?Text = null,
+    until: ?Text = null,
+    entities: []const Text = &.{},
+};
+
+const Page = struct {
+    provider: Text,
+    account: Text,
+    expected: ?Text = null,
+    items: []const Item,
+    deferred: ?[]const struct { key: Text, reason: Text } = null,
+};
+
+fn current(db: *Archive, alloc: Allocator, binding: Binding) !?Text {
+    try binding.validate();
+    return db.query(alloc, "SELECT checkpoint FROM sync_state WHERE provider=? AND account=?", &.{ binding.provider, &records.digest(binding.account) });
+}
+
+pub fn state(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const binding = try records.parse(Binding, alloc, body);
+    const value = try current(db, alloc, binding) orelse return "{\"checkpoint\":null}";
+    return records.json(alloc, .{ .checkpoint = value });
+}
+
+pub fn deferred(db: *Archive, alloc: Allocator, body: Text) !Text {
+    const binding = try records.parse(Binding, alloc, body);
+    try binding.validate();
+    return try db.query(alloc,
+        \\SELECT json_object('items',json_group_array(json_object('key',remote_id,'source_key',source_key,
+        \\ 'reason',reason,'attempts',attempts))) FROM (SELECT * FROM sync_deferred
+        \\ WHERE provider=? AND account=? ORDER BY remote_id)
+    , &.{ binding.provider, &records.digest(binding.account) }) orelse error.Sqlite;
+}
+
+fn sourceFor(alloc: Allocator, key: Text, item: Item) !records.Source {
+    var source = try records.Source.validated(.{
+        .kind = "document",
+        .key = item.key,
+        .raw = item.raw,
+        .title = item.title,
+        .at = item.at,
+        .until = item.until,
+        .entities = item.entities,
+    }, alloc);
+    source.key = key;
+    return source;
+}
+
+fn store(db: *Archive, alloc: Allocator, source: records.Source, revision: Text) !bool {
+    // Compare the current normalized document only. A later return to an
+    // older value needs its own revision and historical visibility interval.
+    if (try db.query(alloc,
+        \\SELECT 1 FROM sources JOIN originals USING(id)
+        \\WHERE kind=? AND source_key=? AND superseded_at IS NULL AND json_remove(blob,'$.revision')=?
+    , &.{ source.kind, source.key, try records.json(alloc, source) }) != null) return false;
+    const blob = try records.json(alloc, .{
+        .kind = source.kind,
+        .key = source.key,
+        .raw = source.raw,
+        .title = source.title,
+        .at = source.at,
+        .until = source.until,
+        .entities = source.entities,
+        .revision = revision,
+    });
+    const chunks = try source.passages(alloc);
+    return db.putInTransaction(alloc, &records.digest(blob), blob, source.kind, source.key, chunks.bytes);
+}
+
+pub fn apply(db: *Archive, alloc: Allocator, body: Text) !Text {
+    return processPage(db, alloc, body, false);
+}
+
+pub fn retry(db: *Archive, alloc: Allocator, body: Text) !Text {
+    return processPage(db, alloc, body, true);
+}
+
+fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text {
+    const page = try records.parse(Page, alloc, body);
+    const pending = page.deferred orelse &.{};
+    if (page.items.len + pending.len > 10) return error.InvalidInput;
+    if (retrying and (page.expected == null or page.items.len != 1 or page.deferred != null)) return error.InvalidInput;
+    if (page.expected) |expected| {
+        if (expected.len != 64) return error.InvalidInput;
+        for (expected) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidInput;
+    }
+    // Chaining the prior checkpoint into the page digest makes only the last
+    // committed request replayable, including after a lost HTTP response.
+    const hash = records.digest(try records.json(alloc, page));
+    const checkpoint: Text = if (retrying) page.expected.? else &hash;
+    const account = records.digest(page.account);
+    try db.exec("BEGIN IMMEDIATE");
+    errdefer db.exec("ROLLBACK") catch {};
+    const previous = try current(db, alloc, .{ .provider = page.provider, .account = page.account }) orelse "";
+    const replayed = !retrying and std.mem.eql(u8, previous, checkpoint);
+    var inserted: usize = 0;
+    var excluded: usize = 0;
+    if (!replayed) {
+        if (!std.mem.eql(u8, previous, page.expected orelse "")) return error.Conflict;
+        var seen: [10]Text = undefined;
+        for (0..page.items.len + pending.len) |i| {
+            const delayed = if (i < page.items.len) null else pending[i - page.items.len];
+            const remote = if (delayed) |d| d.key else page.items[i].key;
+            if (remote.len == 0 or remote.len > 256) return error.InvalidInput;
+            for (remote) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return error.InvalidInput;
+            for (seen[0..i]) |other| if (std.mem.eql(u8, remote, other)) return error.InvalidInput;
+            seen[i] = remote;
+            const key = try alloc.print("loom-sync:{s}:{s}:{s}", .{ page.provider, account, records.digest(remote) });
+            if (delayed) |d| {
+                if (!std.mem.eql(u8, d.reason, "oversize") and !std.mem.eql(u8, d.reason, "unreadable")) return error.InvalidInput;
+            }
+            if (retrying and try db.query(alloc, "SELECT 1 FROM sync_deferred WHERE source_key=?", &.{key}) == null) return error.Conflict;
+            if (try db.query(alloc, "SELECT 1 FROM sync_exclusions WHERE source_key=?", &.{key}) != null) {
+                excluded += 1;
+            } else if (delayed) |d| {
+                try db.run(
+                    \\INSERT INTO sync_deferred(source_key,provider,account,remote_id,reason,attempts) VALUES(?,?,?,?,?,1)
+                    \\ON CONFLICT(source_key) DO UPDATE SET reason=excluded.reason,attempts=attempts+1
+                , &.{ key, page.provider, &account, remote, d.reason });
+            } else {
+                if (try store(db, alloc, try sourceFor(alloc, key, page.items[i]), checkpoint)) inserted += 1;
+                try db.run("DELETE FROM sync_deferred WHERE source_key=?", &.{key});
+            }
+        }
+        if (pending.len != 0 and try db.query(alloc, "SELECT 1 FROM sync_deferred WHERE provider=? AND account=? LIMIT 1 OFFSET 1000", &.{ page.provider, &account }) != null) return error.Conflict;
+        if (!retrying) try db.run(
+            \\INSERT INTO sync_state(provider,account,checkpoint) VALUES(?,?,?)
+            \\ON CONFLICT(provider,account) DO UPDATE SET checkpoint=excluded.checkpoint
+        , &.{ page.provider, &account, checkpoint });
+    }
+    const result = try records.json(alloc, .{ .checkpoint = checkpoint, .inserted = inserted, .excluded = excluded, .replayed = replayed });
+    try db.exec("COMMIT");
+    return result;
+}

@@ -3,6 +3,10 @@ const Archive = @import("archive.zig").Archive;
 const Api = @import("api.zig").Api;
 const server = @import("server.zig");
 
+comptime {
+    _ = @import("cosine.zig");
+}
+
 extern fn loom_private_path(path: [*:0]const u8, directory: c_int) c_int;
 
 fn token(value: []const u8) ![]const u8 {

@@ -71,6 +71,26 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
   const { id } = cli("remember", "locker", "The telescope is in locker 42.");
   assert.equal(cli("source", id).original.key, "locker");
   assert.equal(cli("search", "telescope").hits[0].source_id, id);
+  const input = join(dir, "request.json");
+  const send = (operation, data) => {
+    writeFileSync(input, JSON.stringify(data));
+    return cli(operation, input);
+  };
+  const binding = { provider: "calendar", account: "example" };
+  const page = send("sync-page", {
+    ...binding,
+    items: [{ key: "appointment", raw: "Meet at noon." }],
+  });
+  assert.equal(page.inserted, 1);
+  assert.equal(send("sync-state", binding).checkpoint, page.checkpoint);
+  const embedding = { model: "fixture", vector: [0, 1] };
+  assert.ok(
+    send("embedding", { source_id: id, ordinal: 0, ...embedding }).indexed,
+  );
+  assert.equal(
+    cli("search", "", JSON.stringify({ embedding })).hits[0].source_id,
+    id,
+  );
   // The MCP process needs only the search credential.
   renameSync(join(dir, "owner.token"), join(dir, "unavailable"));
   const client = new Client({ name: "loom-test", version: "1" });
