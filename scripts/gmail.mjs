@@ -71,9 +71,16 @@ export async function gmailMessage(get, key, { defer, large } = {}) {
   }
 }
 
+export function gmailRemoved(labels) {
+  return labels.some((label) => label === "TRASH" || label === "SPAM");
+}
+
+export function gmailDate(internalDate) {
+  return z.iso.datetime().parse(new Date(Number(internalDate)).toISOString());
+}
+
 function decode(key, result, defer, large) {
-  if (result.labelIds.some((label) => label === "TRASH" || label === "SPAM"))
-    return { key, removed: true };
+  if (gmailRemoved(result.labelIds)) return { key, removed: true };
 
   // Node's base64url decoder silently ignores some malformed input.
   const encoded = result.raw;
@@ -98,10 +105,7 @@ function decode(key, result, defer, large) {
   if (!raw.trim() || raw.includes("\0"))
     throw new Error("Invalid Gmail MIME data");
   const change = { key, raw };
-  if (result.internalDate)
-    change.at = z.iso
-      .datetime()
-      .parse(new Date(Number(result.internalDate)).toISOString());
+  if (result.internalDate) change.at = gmailDate(result.internalDate);
   return change;
 }
 

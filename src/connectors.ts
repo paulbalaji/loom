@@ -1,7 +1,7 @@
-import { googleEvent } from "./google-calendar";
+import { googleEvent } from "./google-calendar.ts";
 import ICAL from "ical.js";
-import PostalMime from "postal-mime";
-import { Failure, instant, normalize, type Source } from "./types";
+import PostalMime, { type Email } from "postal-mime";
+import { Failure, instant, normalize, type Source } from "./types.ts";
 
 type RecordText = {
   title: string;
@@ -11,8 +11,11 @@ type RecordText = {
   entities: string[];
 };
 
-async function email(source: Source, fallback: string): Promise<RecordText[]> {
-  const mail = await PostalMime.parse(source.raw);
+export function emailRecord(
+  mail: Email,
+  title: string,
+  fallback: string,
+): RecordText {
   const people = [mail.from, ...(mail.to ?? []), ...(mail.cc ?? [])].flatMap(
     (person) =>
       person ? (person.group ?? [person]).map((member) => member.address) : [],
@@ -20,14 +23,12 @@ async function email(source: Source, fallback: string): Promise<RecordText[]> {
   const body = mail.text || mail.html?.replace(/<[^>]*>/g, " ") || "";
   if (!mail.subject && !body.trim())
     throw new Failure(422, "Missing email content");
-  return [
-    {
-      title: mail.subject || source.title || source.key,
-      body,
-      starts: mail.date ? new Date(mail.date).toISOString() : fallback,
-      entities: people,
-    },
-  ];
+  return {
+    title: mail.subject || title,
+    body,
+    starts: mail.date ? new Date(mail.date).toISOString() : fallback,
+    entities: people,
+  };
 }
 
 function calendar(source: Source): RecordText[] {
@@ -120,7 +121,13 @@ export async function passages(source: Source, recorded: string) {
   try {
     switch (source.kind) {
       case "email":
-        rows = await email(source, starts);
+        rows = [
+          emailRecord(
+            await PostalMime.parse(source.raw),
+            source.title || source.key,
+            starts,
+          ),
+        ];
         break;
       case "calendar":
         rows =

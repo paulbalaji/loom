@@ -24,10 +24,11 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             continue;
         }
         const items = root and (std.mem.eql(u8, name, "items") or std.mem.eql(u8, name, "deferred"));
+        const removed = root and std.mem.eql(u8, name, "removed");
         const vector = std.mem.eql(u8, name, "vector");
-        if (items or vector or std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
+        if (items or removed or vector or std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
             if (try scanner.next() != .array_begin) return error.InvalidInput;
-            const max: usize = if (items) 10 else if (vector) 8192 else 32;
+            const max: usize = if (items or removed) 10 else if (vector) 8192 else 32;
             const element: std.json.TokenType = if (items) .object_begin else if (vector) .number else .string;
             var n: usize = 0;
             while (try scanner.peekNextTokenType() == element) {

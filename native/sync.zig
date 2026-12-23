@@ -21,6 +21,7 @@ const Item = struct {
     at: ?Text = null,
     until: ?Text = null,
     entities: []const Text = &.{},
+    original: ?Text = null,
 };
 
 const Page = struct {
@@ -29,6 +30,7 @@ const Page = struct {
     expected: ?Text = null,
     items: []const Item,
     deferred: ?[]const struct { key: Text, reason: Text } = null,
+    removed: ?[]const Text = null,
 };
 
 fn current(db: *Archive, alloc: Allocator, binding: Binding) !?Text {
@@ -66,14 +68,19 @@ fn sourceFor(alloc: Allocator, key: Text, item: Item) !records.Source {
     return source;
 }
 
-fn store(db: *Archive, alloc: Allocator, source: records.Source, revision: Text) !bool {
-    // Compare the current normalized document only. A later return to an
-    // older value needs its own revision and historical visibility interval.
-    if (try db.query(alloc,
-        \\SELECT 1 FROM sources JOIN originals USING(id)
-        \\WHERE kind=? AND source_key=? AND superseded_at IS NULL AND json_remove(blob,'$.revision')=?
-    , &.{ source.kind, source.key, try records.json(alloc, source) }) != null) return false;
-    const blob = try records.json(alloc, .{
+fn validateOriginal(alloc: Allocator, encoded: Text) !void {
+    const decoder = &std.base64.url_safe_no_pad.Decoder;
+    const size = decoder.calcSizeForSlice(encoded) catch return error.InvalidInput;
+    if (size == 0) return error.InvalidInput;
+    if (size > 500_000) return error.TooLarge;
+    const bytes = try alloc.alloc(u8, size);
+    defer alloc.free(bytes);
+    decoder.decode(bytes, encoded) catch return error.InvalidInput;
+}
+
+fn envelope(alloc: Allocator, source: records.Source, original: ?Text, revision: ?Text) !Text {
+    // Keep the provider bytes in the hashed envelope, never in the passage index.
+    return records.json(alloc, .{
         .kind = source.kind,
         .key = source.key,
         .raw = source.raw,
@@ -81,8 +88,28 @@ fn store(db: *Archive, alloc: Allocator, source: records.Source, revision: Text)
         .at = source.at,
         .until = source.until,
         .entities = source.entities,
+        .provider_raw = original,
         .revision = revision,
     });
+}
+
+fn store(db: *Archive, alloc: Allocator, key: Text, item: Item, revision: Text) !bool {
+    const source = try sourceFor(alloc, key, item);
+    // Compare the current normalized document only. A later return to an
+    // older value needs its own revision and historical visibility interval.
+    // Legacy redelivery of the same text must not drop an existing original.
+    if (try db.query(alloc,
+        \\SELECT CASE
+        \\ WHEN json_remove(blob,'$.revision')=?3 THEN 'same'
+        \\ WHEN ?4='legacy' AND json_type(blob,'$.provider_raw')='text'
+        \\ THEN CASE WHEN json_remove(blob,'$.revision','$.provider_raw')=?3 THEN 'same' ELSE 'conflict' END
+        \\END FROM sources JOIN originals USING(id)
+        \\WHERE kind=?1 AND source_key=?2 AND superseded_at IS NULL
+    , &.{ source.kind, source.key, try envelope(alloc, source, item.original, null), if (item.original == null) "legacy" else "complete" })) |status| {
+        if (std.mem.eql(u8, status, "conflict")) return error.Conflict;
+        return false;
+    }
+    const blob = try envelope(alloc, source, item.original, revision);
     const chunks = try source.passages(alloc);
     return db.putInTransaction(alloc, &records.digest(blob), blob, source.kind, source.key, chunks.bytes);
 }
@@ -98,8 +125,13 @@ pub fn retry(db: *Archive, alloc: Allocator, body: Text) !Text {
 fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text {
     const page = try records.parse(Page, alloc, body);
     const pending = page.deferred orelse &.{};
-    if (page.items.len + pending.len > 10) return error.InvalidInput;
-    if (retrying and (page.expected == null or page.items.len != 1 or page.deferred != null)) return error.InvalidInput;
+    const removed = page.removed orelse &.{};
+    const pending_start = page.items.len + removed.len;
+    const count = pending_start + pending.len;
+    if (count > 10) return error.InvalidInput;
+    if (retrying and (page.expected == null or count != 1 or page.deferred != null or
+        (page.removed != null and removed.len != 1))) return error.InvalidInput;
+    for (page.items) |item| if (item.original) |encoded| try validateOriginal(alloc, encoded);
     if (page.expected) |expected| {
         if (expected.len != 64) return error.InvalidInput;
         for (expected) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidInput;
@@ -118,9 +150,9 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
     if (!replayed) {
         if (!std.mem.eql(u8, previous, page.expected orelse "")) return error.Conflict;
         var seen: [10]Text = undefined;
-        for (0..page.items.len + pending.len) |i| {
-            const delayed = if (i < page.items.len) null else pending[i - page.items.len];
-            const remote = if (delayed) |d| d.key else page.items[i].key;
+        for (0..count) |i| {
+            const delayed = if (i < pending_start) null else pending[i - pending_start];
+            const remote = if (delayed) |d| d.key else if (i < page.items.len) page.items[i].key else removed[i - page.items.len];
             if (remote.len == 0 or remote.len > 256) return error.InvalidInput;
             for (remote) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') return error.InvalidInput;
             for (seen[0..i]) |other| if (std.mem.eql(u8, remote, other)) return error.InvalidInput;
@@ -138,7 +170,11 @@ fn processPage(db: *Archive, alloc: Allocator, body: Text, retrying: bool) !Text
                     \\ON CONFLICT(source_key) DO UPDATE SET reason=excluded.reason,attempts=attempts+1
                 , &.{ key, page.provider, &account, remote, d.reason });
             } else {
-                if (try store(db, alloc, try sourceFor(alloc, key, page.items[i]), checkpoint)) inserted += 1;
+                if (i < page.items.len) {
+                    if (try store(db, alloc, key, page.items[i], checkpoint)) inserted += 1;
+                } else {
+                    try db.retire(alloc, "document", key);
+                }
                 try db.run("DELETE FROM sync_deferred WHERE source_key=?", &.{key});
             }
         }

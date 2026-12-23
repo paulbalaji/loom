@@ -6,7 +6,7 @@ Loom is a single-owner memory service for personal records. Import an original o
 
 **Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Review [backup and recovery](docs/backup.md) and [source deletion](docs/forget.md) before importing records.
 
-Prefer a standalone local backend? The [Zig service](docs/native-service.md) stores notes and documents in its own SQLite archive. It supports keyword and optional local vector search, historical citations, daily briefings, a read-only MCP tool and an optional local search page. Use the [native backup commands](docs/native-service.md#backup-and-restore) for this archive.
+Prefer a standalone local backend? The [Zig service](docs/native-service.md) stores notes and documents in its own SQLite archive. It supports keyword and optional local vector search, [exact Gmail and Calendar originals from synthetic files](docs/native-service.md#import-original-gmail-and-calendar-records), historical citations, daily briefings, a read-only MCP tool and an optional local search page. Use the [native backup commands](docs/native-service.md#backup-and-restore) for this archive.
 
 ## Try the Worker
 

@@ -44,7 +44,7 @@ function instant(time, zone) {
 
 // Fetch each changed ID once. A reordered or repeated listing must not replay a
 // stale edit or cancellation over a newer event, including recurrence exceptions.
-async function latest(get, key, zone, { from, until }) {
+async function latest(get, key, zone, bounds) {
   let event;
   try {
     event = await get(endpoint + "/" + key);
@@ -54,7 +54,16 @@ async function latest(get, key, zone, { from, until }) {
     throw error;
   }
   if (event.id !== key) throw new Error("Calendar event ID mismatch");
-  if (event.status === "cancelled") return { key, removed: true };
+  const interval = calendarInterval(event, zone, bounds);
+  if (!interval) return { key, removed: true };
+  const raw = JSON.stringify(event);
+  if (Buffer.byteLength(raw) > 500_000)
+    throw new Error("Calendar event too large");
+  return { key, raw, ...interval };
+}
+
+export function calendarInterval(event, zone, { from, until }) {
+  if (event.status === "cancelled") return null;
   if (
     event.recurrence ||
     !event.start ||
@@ -65,11 +74,8 @@ async function latest(get, key, zone, { from, until }) {
   const at = new Date(instant(event.start, zone)).toISOString();
   const end = new Date(instant(event.end, zone)).toISOString();
   if (end <= at) throw new Error("Invalid calendar interval");
-  if (end <= from || at >= until) return { key, removed: true };
-  const raw = JSON.stringify(event);
-  if (Buffer.byteLength(raw) > 500_000)
-    throw new Error("Calendar event too large");
-  return { key, raw, at, until: end };
+  if (end <= from || at >= until) return null;
+  return { at, until: end };
 }
 
 export async function calendarPage(

@@ -70,7 +70,29 @@ Only these CLI actions ask the local model at `127.0.0.1:11434` for vectors. Ind
 
 Repeat `index` while `more` is true. A retry skips passages already committed for that model. You can keep querying an old model while building a replacement. A query explicitly selects one model and can see partial coverage during indexing. With no matching vectors the keyword results remain available. If the model call fails, the CLI uses keyword search and reports `unavailable`. The normal `search` command, browser and MCP use keywords by default.
 
-## Synthetic connector pages
+## Import original Gmail and Calendar records
+
+Use `provider-page` on synthetic files. It makes no Google requests. Keep the same `provider` and `account` between pages. Encode the exact bytes in `raw` using unpadded base64url. This example writes a synthetic MIME page in the private directory created at startup.
+
+```sh
+node --input-type=module <<'JS'
+import { writeFileSync } from "node:fs";
+const raw = Buffer.from("Subject: Station\\r\\n\\r\\nMeet at platform six.").toString("base64url");
+const page = {provider:"gmail",account:"sample@example.test",items:[{key:"demo",raw}]};
+writeFileSync("private/native/demo.json", JSON.stringify(page), {flag:"wx", mode:0o600});
+JS
+npm run loom:native -- provider-page private/native/demo.json
+npm run loom:native -- search platform
+```
+
+Use `npm run loom:native -- provider-export SOURCE_ID NEW_FILE` to recover exact bytes from a search result, including attachments. The owner client fetches the digest-checked source and writes a new file with permissions 0600. The stored envelope separates `provider_raw` from extracted text. Search indexes the extracted fields. The original may contain private headers or untrusted attachments. Handle the exported file accordingly.
+
+- Gmail accepts optional `labelIds` and `internalDate` (milliseconds as a string). Spam and trash labels retire the item.
+- Calendar requires `timeZone`, `from` and `until` on the page. Use UTC bounds and one expanded event per item. Encode the original UTF-8 JSON object, including its exact whitespace. Its `id` must match the item key. Cancellations and events outside the half-open window retire the item.
+- Use `{"key":"demo","removed":true}` for an explicit provider removal. Retirement ends current visibility and preserves previous citations. Use confirmed `forget` for erasure and exclusion.
+- Supply the last checkpoint in `expected` after the first page. A malformed binding, mismatched ID or invalid base64url rejects the page. Unreadable records and originals above 500,000 decoded bytes are queued for retry. Run `provider-retry FILE` with the current checkpoint and one corrected or removed item. A retry keeps the main checkpoint unchanged.
+
+### Normalized connector pages
 
 Use `npm run loom:native -- sync-page page.json` with a normalized file such as this first page.
 
@@ -84,7 +106,7 @@ Use `npm run loom:native -- sync-page page.json` with a normalized file such as 
 }
 ```
 
-A binding file contains only `provider` (gmail or calendar) and `account`. Use it with `sync-state` for the current checkpoint or `sync-deferred` for outstanding items. Supply that checkpoint as `expected` on the next page. A replay of the last page is safe. A stale write returns 409. Each page accepts at most 10 distinct keys of 1 to 256 ASCII letters, digits, underscores or hyphens. Each item can carry a title, entities and UTC times. Connector originals are normalized documents with a revision and a reserved source key derived from the provider, account and item ID. These files do not preserve full Gmail MIME or Calendar wire responses.
+A binding file contains only `provider` (gmail or calendar) and `account`. Use it with `sync-state` for the current checkpoint or `sync-deferred` for outstanding items. Supply that checkpoint as `expected` on the next page. A replay of the last page is safe. A stale write returns 409. Each page accepts at most 10 distinct keys of 1 to 256 ASCII letters, digits, underscores or hyphens. Each item can carry a title, entities and UTC times. Connector originals are normalized documents with a revision and a reserved source key derived from the provider, account and item ID. Use the provider commands above to retain bytes. A normalized update cannot replace a current original with different text and no bytes.
 
 The retry queue holds up to 1,000 items per binding. Overflow rolls back the entire page. It stores remote IDs and failure reasons (`oversize` or `unreadable`). A failed update leaves the last good version visible. Use `sync-retry retry.json` with the same binding, current checkpoint and a single corrected item in `items`. This leaves the checkpoint unchanged. To erase a synced or queued item, use `forget document` with its exact `source_key` and review the preview before confirming. The confirmed exclusion blocks future pages for that item.
 
@@ -113,7 +135,7 @@ Use a bearer token and JSON for POST bodies. Only search accepts the restricted 
 
 Use UTC timestamps with whole seconds or milliseconds and a trailing Z. The event interval starts at `at` (default recording time). A supplied end requires an explicit start. Time filters include overlaps with the requested half-open window. `asOf` selects versions by recording time independently of event time.
 
-The service retains raw text in a normalized source envelope and indexes overlapping passages in separate tables. A write transaction updates the original, version history, passages and FTS5 index together. Requests are limited to 1 MiB and raw text to 500,000 UTF-8 bytes. When a query includes an embedding, the service filters both rankings before taking up to 50 candidates from each. The Zig kernels score cosine similarity and fuse the rankings. Vector candidates need a score of at least 0.5. Vectors must have 1 to 8,192 finite components, a usable nonzero norm and consistent width per model. See the [retrieval evaluation](retrieval.md) for the shared Worker and native tests.
+The service retains raw text in a normalized source envelope and indexes overlapping passages in separate tables. A write transaction updates the original, version history, passages and FTS5 index together. Requests are limited to 1 MiB except for `/sync/page` and `/sync/retry`, which accept up to 4 MiB of combined JSON including the extracted text and encoded originals. Use fewer items per page when needed. Raw text is limited to 500,000 UTF-8 bytes. When a query includes an embedding, the service filters both rankings before taking up to 50 candidates from each. The Zig kernels score cosine similarity and fuse the rankings. Vector candidates need a score of at least 0.5. Vectors must have 1 to 8,192 finite components, a usable nonzero norm and consistent width per model. See the [retrieval evaluation](retrieval.md) for the shared Worker and native tests.
 
 ## Verification
 

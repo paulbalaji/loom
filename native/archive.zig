@@ -165,6 +165,24 @@ pub const Archive = struct {
         return inserted;
     }
 
+    // Order updates after both edits and removals, even within one millisecond.
+    fn nextTime(self: *Archive, alloc: Allocator, kind: []const u8, key: []const u8) ![]const u8 {
+        return try self.query(alloc,
+            \\SELECT CASE WHEN latest>=stamp THEN strftime('%Y-%m-%dT%H:%M:%fZ',latest,'+0.001 seconds')
+            \\ ELSE stamp END FROM (
+            \\   SELECT max(coalesce(superseded_at,recorded_at)) AS latest, strftime('%Y-%m-%dT%H:%M:%fZ','now') AS stamp
+            \\   FROM sources WHERE kind=? AND source_key=?
+            \\ )
+        , &.{ kind, key }) orelse return error.Sqlite;
+    }
+
+    /// End current visibility in the caller's transaction. Keep the citation.
+    pub fn retire(self: *Archive, alloc: Allocator, kind: []const u8, key: []const u8) !void {
+        const at = try self.nextTime(alloc, kind, key);
+        defer alloc.free(at);
+        try self.run("UPDATE sources SET superseded_at=? WHERE kind=? AND source_key=? AND superseded_at IS NULL", &.{ at, kind, key });
+    }
+
     /// The caller commits the complete page together with its checkpoint.
     pub fn putInTransaction(self: *Archive, alloc: Allocator, id: []const u8, blob: []const u8, kind: []const u8, key: []const u8, passages: []const u8) !bool {
         if (try self.query(alloc,
@@ -175,14 +193,7 @@ pub const Archive = struct {
             if (!std.mem.eql(u8, prior, "same")) return error.SourceConflict;
             return false;
         }
-        // Preserve half-open version intervals across clock rollback and same-ms edits.
-        const at = try self.query(alloc,
-            \\SELECT CASE WHEN latest>=stamp THEN strftime('%Y-%m-%dT%H:%M:%fZ',latest,'+0.001 seconds')
-            \\ ELSE stamp END FROM (
-            \\   SELECT max(recorded_at) AS latest, strftime('%Y-%m-%dT%H:%M:%fZ','now') AS stamp
-            \\   FROM sources WHERE kind=? AND source_key=?
-            \\ )
-        , &.{ kind, key }) orelse return error.Sqlite;
+        const at = try self.nextTime(alloc, kind, key);
         defer alloc.free(at);
         try self.run("UPDATE sources SET superseded_at=? WHERE kind=? AND source_key=? AND superseded_at IS NULL", &.{ at, kind, key });
         try self.run("INSERT INTO sources(id,kind,source_key,recorded_at) VALUES(?,?,?,?)", &.{ id, kind, key, at });
@@ -242,6 +253,12 @@ test "versions survive restart, exact replay cannot revert an edit, and erasure 
     try expectValue(&db, "SELECT recorded_at FROM sources WHERE id='b'", "3000-01-01T00:00:00.000Z");
     try expectValue(&db, "SELECT superseded_at FROM sources WHERE id='a'", "3000-01-01T00:00:00.000Z");
     try expectValue(&db, "SELECT count(*) FROM fulltext WHERE fulltext MATCH 'cafe AND alex'", "2");
+    try db.exec("BEGIN IMMEDIATE");
+    try db.retire(alloc, "note", "O'Hara");
+    try db.exec("COMMIT");
+    try expectValue(&db, "SELECT superseded_at FROM sources WHERE id='b'", "3000-01-01T00:00:00.001Z");
+    try testing.expect(try db.put(alloc, "c", "third", "note", "O'Hara", fixture));
+    try expectValue(&db, "SELECT recorded_at FROM sources WHERE id='c'", "3000-01-01T00:00:00.002Z");
     try db.run("DELETE FROM sources WHERE source_key=?", &.{"O'Hara"});
     try expectValue(&db, "SELECT (SELECT count(*) FROM originals)+(SELECT count(*) FROM passages)+(SELECT count(*) FROM fulltext)", "0");
 }

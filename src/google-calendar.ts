@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Failure, type Source } from "./types";
+import { Failure, type Source } from "./types.ts";
 
 const participant = z.object({ email: z.string().optional() });
 const boundary = z.union([
@@ -29,16 +29,30 @@ export function googleEvent(source: Source) {
   // metadata that Google returns on the page rather than on each event.
   if (!source.at || !source.until)
     throw new Failure(422, "Missing event interval");
-  const e = event.parse(JSON.parse(source.raw));
   return [
-    {
-      title: e.summary || source.title || source.key,
-      body: [e.location, e.description, e.status].filter(Boolean).join("\n"),
-      starts: source.at,
-      ends: source.until,
-      entities: [e.organizer, ...e.attendees].flatMap((person) =>
-        person?.email ? [person.email] : [],
-      ),
-    },
+    googleRecord(
+      JSON.parse(source.raw),
+      source.title || source.key,
+      source.at,
+      source.until,
+    ),
   ];
+}
+
+export function googleRecord(
+  value: unknown,
+  title: string,
+  at: string,
+  until: string,
+) {
+  const e = event.parse(value);
+  return {
+    title: e.summary || title,
+    body: [e.location, e.description, e.status].filter(Boolean).join("\n"),
+    starts: at,
+    ends: until,
+    entities: [e.organizer, ...e.attendees].flatMap((person) =>
+      person?.email ? [person.email] : [],
+    ),
+  };
 }

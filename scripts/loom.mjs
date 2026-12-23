@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { client } from "./client.mjs";
 
@@ -12,6 +12,8 @@ const api = native
 async function run() {
   if (native) {
     const files = new Map([
+      ["provider-page", "/sync/page"],
+      ["provider-retry", "/sync/retry"],
       ["sync-page", "/sync/page"],
       ["sync-state", "/sync/state"],
       ["sync-deferred", "/sync/deferred"],
@@ -20,6 +22,7 @@ async function run() {
     ]);
     const commands = [
       ...files.keys(),
+      "provider-export",
       "index",
       "hybrid",
       "briefing",
@@ -32,6 +35,22 @@ async function run() {
     ];
     if (!commands.includes(command))
       throw new Error("Native commands are " + commands.join(", "));
+    if (command === "provider-export") {
+      if (!/^[a-f0-9]{64}$/.test(arg ?? "") || !extra || options !== undefined)
+        throw new Error("Expected a source ID and a new destination file");
+      const source = await api("/sources/" + arg);
+      if (!source.original.provider_raw)
+        throw new Error("No provider bytes stored for this source");
+      const bytes = Buffer.from(source.original.provider_raw, "base64url");
+      try {
+        writeFileSync(extra, bytes, { flag: "wx", mode: 0o600, flush: true });
+      } catch {
+        throw new Error(
+          "Could not write provider original. Choose a new file.",
+        );
+      }
+      return { id: source.id, bytes: bytes.length };
+    }
     if (files.has(command)) {
       if (!arg || extra !== undefined)
         throw new Error("Expected one JSON file");
@@ -45,6 +64,20 @@ async function run() {
       }
       if (!data || Array.isArray(data) || typeof data !== "object")
         throw new Error("Expected a JSON object");
+      if (command === "provider-page" || command === "provider-retry") {
+        const { normalizePage } = await import("./native-provider.mjs");
+        try {
+          data = await normalizePage(data);
+        } catch {
+          throw new Error(
+            "Invalid provider page. Check the binding, item IDs and encoding.",
+          );
+        }
+        if (command === "provider-retry" && data.deferred?.length)
+          throw new Error(
+            "Item is still unreadable or oversized. The retry queue is unchanged.",
+          );
+      }
       return api(files.get(command), data);
     }
     if (command === "index" || command === "hybrid") {

@@ -120,7 +120,10 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
     const chunked = request.head.transfer_encoding == .chunked;
     const length = request.head.content_length;
     if (chunked and length != null) return reject(&request, .bad_request);
-    if ((length orelse 0) > max_body) return reject(&request, .payload_too_large);
+    // Provider pages may include both original bytes and decoded text.
+    const supplied = request.head.target;
+    const limit: usize = if (std.mem.eql(u8, supplied, "/sync/page") or std.mem.eql(u8, supplied, "/sync/retry")) 4 * max_body else max_body;
+    if ((length orelse 0) > limit) return reject(&request, .payload_too_large);
     if (method == .GET and (chunked or (length orelse 0) != 0)) return reject(&request, .bad_request);
 
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -139,7 +142,7 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
                 return reject(&request, .unsupported_media_type);
         }
         const payload = request.readerExpectContinue(&.{}) catch return reject(&request, .expectation_failed);
-        body = payload.allocRemaining(allocator, .limited(max_body)) catch |err| switch (err) {
+        body = payload.allocRemaining(allocator, .limited(limit)) catch |err| switch (err) {
             error.StreamTooLong => return reject(&request, .payload_too_large),
             error.ReadFailed => return reject(&request, .bad_request),
             error.OutOfMemory => return reject(&request, .internal_server_error),
