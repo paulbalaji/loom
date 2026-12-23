@@ -2,18 +2,18 @@
 
 On the 4,096-passage fixture, scoring inside SQLite with Zig took 3.809 ms per query at p50. Paged TypeScript took 7.403 ms on the same packed vectors. Switching the TypeScript baseline from JSON to packed values saved more time than moving scoring into Zig.
 
-The experiment measures filtered vector ranking. The Worker still owns retrieval, storage, permissions and source visibility. It does not load the extension. [The next comparison](https://github.com/paulbalaji/loom/issues/19) covers a complete local search request.
+This first experiment measures filtered vector ranking. See the [full search comparison](search-backends.md) for hybrid results, startup time and memory. The Worker still owns the archive and does not load the extension.
 
 ## Reproduce
 
-Use Node 24 or newer, Zig 0.17.1 and SQLite development headers. On macOS the build uses Homebrew's `sqlite` headers. On Ubuntu install `libsqlite3-dev`. Set `ZIG` to the compiler executable if it is outside your PATH.
+Run `npm ci` first. Use Node 24 or newer, Zig 0.17.1 and SQLite development headers. On macOS the build uses Homebrew's `sqlite` headers. On Ubuntu install `libsqlite3-dev`. Set `ZIG` to the compiler executable if it is outside your PATH.
 
 ```sh
 npm run test:native
 npm run bench:native
 ```
 
-The commands build a shared library in `dist/`. The test and benchmark processes load only that build into disposable in-memory SQLite connections and immediately disable further loading. The benchmark requires a little-endian host. It uses synthetic embeddings and does not touch Loom's local state.
+The commands build a shared library in `dist/`. The test and benchmark processes load only that build into disposable SQLite connections and immediately disable further loading. The benchmark requires a little-endian host. It uses synthetic embeddings and does not touch Loom's local state.
 
 The [Zig kernel](../native/cosine.zig) reads unaligned little-endian Float64 values with strict arithmetic. A [C wrapper](../native/sqlite.c) registers `loom_cosine` through the [SQLite extension API](https://sqlite.org/loadext.html). Only two equal-length BLOBs with 1 to 8,192 dimensions are accepted. Invalid storage or shape returns SQL NULL. Zero norms and nonfinite results score zero. Tests cover negative values, overflow, underflow, malformed inputs, model and visibility filters and ties at ranks 50 and 51.
 

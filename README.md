@@ -52,6 +52,16 @@ Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exc
 
 The [local sync prototype](docs/sync.md) imports one page at a time from Gmail or a primary Google Calendar. Each service needs a separate, short-lived read-only token. Sync is off by default. Synthetic tests cover interruptions, cancellations, replay and erasure. Large messages can still block a page.
 
+## Try native search
+
+With [Zig and SQLite headers](docs/native.md#reproduce) installed, run a read-only hybrid search against a disposable sample archive.
+
+```sh
+npm run demo:search -- '{"q":"cycling","entity":"Ada"}'
+```
+
+Zig scores embeddings and combines the text and vector rankings. SQLite applies filters and loads the matching passages. The demo verifies the original behind each citation, prints the hits and removes its temporary archive. Its synthetic vectors exercise ranking behavior. Use the [full search benchmark](docs/search-backends.md) to compare it with the Worker.
+
 ## Review claims
 
 Use the owner-only [claims ledger](docs/claims.md) to submit an interpretation of a specific passage, compare it with the original, and approve, correct or reject it. Query earlier decisions with `asOf`. Review keeps conflicting proposals and revision history separate from raw search, chat and MCP.

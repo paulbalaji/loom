@@ -69,3 +69,19 @@ The median speedup was 1.59×. Payload size fell by 45.25% on this fixture. Thes
 The comparison reused the 640-passage scale fixture and machine above, with the same 768-dimensional winner and distractor vectors. The Worker ran JSON, packed, packed and JSON in sequence. Each block cleared only the disposable fixture's embedding cache and indexed 40 batches of 16 through `POST /tick`. The benchmark discarded three warmups and measured ten calls to `POST /search` for “cycling” with a limit of three. It compared all returned hits and checked the internal top 50 separately outside the timed requests. Each side had 20 measured requests. Embedding responses were synthetic. This measures the local Worker route, including D1 transport and decoding. It excludes live inference and network latency.
 
 Run `node --test test/vectors.test.mjs test/scale.test.mjs` for mixed-format and visibility regressions.
+
+## Broad source filters
+
+A kind filter can lead SQLite to start from matching sources, gather their passages and sort by descending passage ID. That works well for a few passages. On a broad filter, repeating the sort for every page made a common WhatsApp query much slower. The Worker now lets SQLite choose the first page and drives later pages from passage IDs in descending order. It keeps the same model, time, alias and visibility conditions.
+
+A focused comparison used the [full search fixture](search-backends.md) with 4,096 passages, 768 dimensions, Node 26.13.1 and Miniflare 5.20261217.1 on Apple M5 Pro. Each variant ran two warmups and 20 sequential requests per query. The ordinary join baseline corresponds to `14dcb4c`. All 16 response bodies matched. The broad query returned the same ordered 4,085 candidate IDs across 32 semantic pages.
+
+| Metric | Ordinary join | Passage first on every page | Passage first after page one |
+| --- | ---: | ---: | ---: |
+| WhatsApp p50 (ms/query) | 361.1 | 49.6 | 67.3 |
+| WhatsApp p95 (ms/query) | 374.8 | 51.8 | 72.1 |
+| Document p50 (ms/query) | 1.6 | 6.8 | 1.3 |
+| Document p95 (ms/query) | 2.0 | 7.3 | 1.6 |
+| D1 rows read across WhatsApp vector pages | 198,144 | 8,191 | 16,111 |
+
+The chosen plan cut broad-query p95 by a factor of 5.20 and reduced D1 vector rows read by 91.9%. It retained the seven-row lookup on the selective document filter. A sparse filter that still fills a whole page may scan many unrelated rows on subsequent pages. These timings cover the focused Miniflare comparison. The separate HTTP benchmark mixes all 16 queries.
