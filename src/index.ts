@@ -52,6 +52,9 @@ async function due(env: Env) {
 
 async function tick(env: Env) {
   await due(env);
+  await env.DB.prepare(
+    "DELETE FROM whatsapp_inflight WHERE expires<=unixepoch()",
+  ).run();
   const indexed = await indexBatch(env);
   return { indexed };
 }

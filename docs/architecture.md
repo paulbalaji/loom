@@ -35,8 +35,18 @@ Check [Meta's Business Solution Terms](https://www.whatsapp.com/legal/business-s
 
 - The disabled-by-default `/whatsapp` route needs `WA_VERIFY_TOKEN`, `WA_APP_SECRET`, `WA_PHONE_ID` and `WA_OWNER` (exact sender ID). GET handles the subscription challenge. POST checks the [signed body](https://developers.facebook.com/docs/graph-api/webhooks/getting-started), receiving number and sender. Only recent text messages are handled. The message ID is the logical source key.
 - To enable [sends](https://www.postman.com/meta/whatsapp-business-platform/request/8gvd47s/send-text-message), configure `WA_GRAPH_VERSION` and `WA_ACCESS_TOKEN` separately. Each draft gets its own random approval ID, independent of the message ID. An owner request claims one unexpired, pending draft and sends that stored body to the configured owner. Drafts expire after 23 hours. This margin does not establish platform compliance.
-- A successful HTTP response means the API accepted the request. Delivery receipts are pending work. An uncertain result remains `unknown` or `sending` for manual reconciliation. Do not resend automatically. Inbound processing is synchronous, so retries can repeat model work. Identical deliveries share a draft.
+- A successful HTTP response means the API accepted the request. Delivery receipts are pending work. An uncertain result remains `unknown` or `sending` for manual reconciliation. Do not resend automatically.
 - A future deployment should expose only the webhook route publicly and isolate the owner API behind private access. Keep verification query strings out of logs. See [channel validation](https://github.com/paulbalaji/loom/issues/4).
+
+### Repeated deliveries
+
+Apply [migration 0008](../migrations/0008_whatsapp_inflight.sql) before starting the updated Worker, including its scheduled handler. For local development use `npm run setup`. The standalone Zig archive is unchanged.
+
+Before searching, the Worker claims a digest of the owner thread and inbound message ID in D1. A different timestamp still identifies the same message. Other IDs can proceed independently. A duplicate checks for a committed turn immediately and after waits of 100, 200, 400 and 800 ms. If the turn is still missing it gets HTTP 503 so the delivery can be retried.
+
+The claim holds only the digest, a random attempt ID and a two-minute deadline. Model errors release it. After an interruption, another delivery can replace an expired claim and the scheduled tick clears abandoned ones. A retry after expiry can repeat inference. Only the current attempt can commit its source, passages, turn and pending draft together in D1. As with other imports, an interrupted write can leave an [unreferenced R2 object](reconcile.md).
+
+In-flight claims stay out of backups. A committed turn suppresses later copies until it is erased. Reprocessing an erased turn requires fresh approval for any new draft.
 
 ## Before real use
 
