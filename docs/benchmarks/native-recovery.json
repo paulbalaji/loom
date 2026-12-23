@@ -1,0 +1,33 @@
+{
+  "node": "v26.15.1",
+  "notes": 10000,
+  "samples": [
+    {
+      "round": 1,
+      "backupBytes": 9560104,
+      "restoredBytes": 9560064,
+      "createMs": 87.447,
+      "restoreMs": 83.885,
+      "restoreToSearchMs": 89.529,
+      "restoreToVerifiedMs": 103.882
+    },
+    {
+      "round": 2,
+      "backupBytes": 9560104,
+      "restoredBytes": 9560064,
+      "createMs": 85.346,
+      "restoreMs": 82.922,
+      "restoreToSearchMs": 87.118,
+      "restoreToVerifiedMs": 100.42
+    },
+    {
+      "round": 3,
+      "backupBytes": 9560104,
+      "restoredBytes": 9560064,
+      "createMs": 85.447,
+      "restoreMs": 84.367,
+      "restoreToSearchMs": 88.503,
+      "restoreToVerifiedMs": 101.338
+    }
+  ]
+}
