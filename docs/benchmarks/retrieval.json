@@ -1,0 +1,190 @@
+{
+  "baseCommit": "94e7dddcb8cc715ff0dcc081a434c98f860c078d",
+  "model": "all-minilm:latest",
+  "digest": "1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef",
+  "dimensions": 384,
+  "ollama": "0.40.25",
+  "node": "26.15.1",
+  "zig": "0.17.1",
+  "miniflare": "5.20261217.1",
+  "sqlite": "3.54.1",
+  "host": "Apple M5 Pro, macOS 27.3",
+  "initialPassages": 12,
+  "questions": 11,
+  "answerable": 9,
+  "quality": {
+    "lexicalUnfiltered": {
+      "macroRecallAt5": 0.444,
+      "emptyUnsupported": 1,
+      "incomplete": [
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    "hybridUnfiltered": {
+      "macroRecallAt5": 0.833,
+      "emptyUnsupported": 1,
+      "incomplete": [
+        7,
+        9
+      ]
+    },
+    "semanticUnfiltered": {
+      "macroRecallAt5": 0.778,
+      "emptyUnsupported": 2,
+      "incomplete": [
+        2,
+        7
+      ]
+    },
+    "lexicalFiltered": {
+      "macroRecallAt5": 0.667,
+      "emptyUnsupported": 1,
+      "incomplete": [
+        5,
+        6,
+        7
+      ]
+    },
+    "hybridFiltered": {
+      "macroRecallAt5": 0.889,
+      "emptyUnsupported": 1,
+      "incomplete": [
+        7
+      ]
+    },
+    "semanticFiltered": {
+      "macroRecallAt5": 0.778,
+      "emptyUnsupported": 2,
+      "incomplete": [
+        2,
+        7
+      ]
+    }
+  },
+  "timing": {
+    "native": {
+      "initialIndexMs": [
+        32.66,
+        38.93,
+        37.78,
+        52.53,
+        38.14,
+        41.81
+      ],
+      "queryP50Ms": {
+        "lexicalUnfiltered": [
+          0.51,
+          0.49,
+          0.52,
+          0.49,
+          0.57,
+          0.65
+        ],
+        "hybridUnfiltered": [
+          3.92,
+          4.57,
+          4.33,
+          9.67,
+          4.13,
+          8.55
+        ],
+        "semanticUnfiltered": [
+          3.3,
+          7.83,
+          4.57,
+          3.62,
+          5.82,
+          8.06
+        ],
+        "lexicalFiltered": [
+          0.34,
+          0.46,
+          0.46,
+          0.4,
+          0.46,
+          0.57
+        ],
+        "hybridFiltered": [
+          3.31,
+          3.6,
+          8.29,
+          3.94,
+          3.94,
+          4.53
+        ],
+        "semanticFiltered": [
+          3.34,
+          3.4,
+          3.79,
+          3.42,
+          3.35,
+          4.03
+        ]
+      }
+    },
+    "worker": {
+      "initialIndexMs": [
+        45.05,
+        88.81,
+        38.99,
+        88.47,
+        54.82,
+        41.83
+      ],
+      "queryP50Ms": {
+        "lexicalUnfiltered": [
+          0.96,
+          1.24,
+          1.06,
+          1.01,
+          1.32,
+          1.12
+        ],
+        "lexicalFiltered": [
+          1.02,
+          1.76,
+          1.07,
+          0.96,
+          1.35,
+          1.14
+        ],
+        "hybridUnfiltered": [
+          6.03,
+          6.49,
+          6.2,
+          6.13,
+          7.73,
+          8.09
+        ],
+        "hybridFiltered": [
+          7.46,
+          5.88,
+          5.57,
+          6.12,
+          11.94,
+          7.1
+        ],
+        "semanticUnfiltered": [
+          7.46,
+          5.75,
+          5.1,
+          5.9,
+          5.61,
+          10.65
+        ],
+        "semanticFiltered": [
+          7.84,
+          5.75,
+          5.13,
+          5.87,
+          5.73,
+          6.24
+        ]
+      }
+    }
+  }
+}

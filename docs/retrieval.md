@@ -20,12 +20,37 @@ Only the evaluation worker forwards embedding requests to `http://127.0.0.1:1143
 
 Build the [Zig service](native-service.md) and run `node --test test/retrieval.test.mjs test/native-retrieval.mjs`. Both tests use the same synthetic source history, filters, questions and scoring. Each creates a disposable archive. Set `LOOM_EVAL_MODEL` only to opt in to sending this synthetic corpus and queries to an installed local Ollama model. A native hybrid run fails if it falls back to keyword search.
 
-| Keyword recall@5, 9 answerable questions | Worker | Zig service |
-| --- | ---: | ---: |
-| Without filters | 0.444 | 0.444 |
-| With known entity or time filters | 0.667 | 0.667 |
+### Local model results
 
-Both returned no hits on one of the two unsupported questions. Both missed questions 5 through 7 even with filters. These are keyword results. The default semantic tests use controlled vectors to exercise ranking and recovery, so they cannot establish model quality.
+Hybrid search recovered the cycling and dog vaccination paraphrases that keyword search missed. Both backends still missed the railway paraphrase. Semantic search alone missed the literal veterinarian question as well. A keyword match on “bicycle” returned evidence for an unsupported question about its colour, so a hit alone cannot establish that an answer is supported.
+
+Each row shows macro recall@5 over nine answerable questions. Both backends returned the same scores in all six runs. Filters supply known metadata for questions 8 and 9 only.
+
+| Filters | Keyword | Hybrid | Semantic |
+| --- | ---: | ---: | ---: |
+| None | 0.444 | 0.833 | 0.778 |
+| Entity or time | 0.667 | 0.889 | 0.778 |
+
+Both keyword and hybrid search returned no hits for one of two unsupported questions. Semantic search returned no hits for both. These are small synthetic checks. Keep the model opt-in and evaluate on a larger corpus before changing thresholds.
+
+| Median of six runs | Zig service | Worker in Miniflare |
+| --- | ---: | ---: |
+| Initial index (ms per 12 passages) | 38.54 | 49.94 |
+| Unfiltered keyword p50 (ms/query) | 0.52 | 1.09 |
+| Unfiltered hybrid p50 (ms/query) | 4.45 | 6.35 |
+| Unfiltered semantic p50 (ms/query) | 5.20 | 5.83 |
+| Filtered keyword p50 (ms/query) | 0.46 | 1.11 |
+| Filtered hybrid p50 (ms/query) | 3.94 | 6.61 |
+| Filtered semantic p50 (ms/query) | 3.41 | 5.81 |
+
+The [run data](benchmarks/retrieval.json) records timings, incomplete questions and the model digest. We used 384-dimensional `all-minilm` in Ollama 0.40.25 on an Apple M5 Pro running macOS 27.3 with Node 26.15.1, Zig 0.17.1 ReleaseSafe, SQLite 3.54.1 and Miniflare 5.20261217.1. We warmed the model with one embedding and alternated which backend ran first, starting with Zig. Each test process used a fresh archive.
+
+To repeat one pair with the model installed and Ollama running locally, run these commands separately. Reverse their order for the next pair.
+
+```sh
+LOOM_EVAL_MODEL=all-minilm node --test test/native-retrieval.mjs
+LOOM_EVAL_MODEL=all-minilm node --test test/retrieval.test.mjs
+```
 
 ## Interpreting the output
 
@@ -43,7 +68,7 @@ For each of the nine answerable questions, divide distinct relevant source IDs i
 
 `structured=true` supplies the known person or time range for questions 8 and 9. The unfiltered control uses the same question text and omits that information. The benchmark gives the service those filters explicitly. It measures no natural-language inference of dates or identities.
 
-Each timing covers one sequential pass. The reported p50 includes all 11 local HTTP requests, one per question, measured individually through Miniflare. Initial indexing time covers the first 12 passages in one tick, including any model startup, and excludes the correction. Record model version, host and runtime before comparing runs. These small fixtures exercise correctness and cannot establish production throughput or Vectorize costs.
+Each p50 covers 11 sequential local queries, including query embedding when enabled. The Worker calls Ollama through the Miniflare adapter. The native client embeds before calling the Zig service. Initial indexing time covers the first 12 passages in one Worker tick or one native indexing batch and excludes the correction. These timings include local orchestration and cannot establish production throughput or Vectorize costs.
 
 Separate deterministic tests use fixed vectors to check numerical ranking and a 17-passage model change across two batches. They check that keyword search remains available and a query cannot use embeddings from the previous model. Those vectors do not contribute to reported recall.
 

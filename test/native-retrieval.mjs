@@ -11,6 +11,10 @@ test("native recall@5 on the shared Worker questions", async (t) => {
     api,
     model ? () => indexBatch(api, model) : undefined,
   );
+  if (model)
+    t.diagnostic(
+      `embedding model=${model} initial index=${fixture.initialMs.toFixed(2)}ms for 12 passages`,
+    );
   for (const structured of [false, true]) {
     await measure(t, api, fixture, "lexical", structured);
     if (!model) continue;
