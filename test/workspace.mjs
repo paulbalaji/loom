@@ -161,6 +161,17 @@ for (const engine of [chromium, webkit]) {
         title: "Station guide",
         raw: "Cedar tree inventory.",
       });
+      const { hits } = await api("/search", { q: "Willow" });
+      await api("/threads/append", {
+        thread: "itinerary",
+        head: 0,
+        question: "Willow",
+        model: null,
+        status: "excerpts",
+        answer: "Meet at Willow Wharf.",
+        citations: [{ source_id: second.id, ordinal: 0 }],
+        inputs: hits.map((hit) => hit.id),
+      });
       const page = await openWorkspace(t, engine, api.url);
       await page.setViewportSize({ width: 320, height: 568 });
       await page.locator("#token").fill(manager);
@@ -187,6 +198,10 @@ for (const engine of [chromium, webkit]) {
         );
       };
       await preview(2);
+      assert.match(
+        await page.locator("#impact").textContent(),
+        /1 saved turn\./,
+      );
       assert.match(
         await page.locator("#impact").textContent(),
         /1 relationship\./,

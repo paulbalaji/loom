@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ask } from "../scripts/native-ask.mjs";
+import { ask, questionCommand } from "../scripts/native-ask.mjs";
 
 const message = "Where is the helmet?";
 const hit = {
+  id: 11,
   source_id: "a".repeat(64),
   ordinal: 2,
   kind: "note",
@@ -50,6 +51,7 @@ function fixture(t) {
     return Response.json({ message: { content: JSON.stringify(reply) } });
   });
   return {
+    api,
     events,
     queries,
     inputs,
@@ -58,6 +60,205 @@ function fixture(t) {
     run: (options) => ask(api, message, options),
   };
 }
+
+function threadFixture(t, turns = []) {
+  const f = fixture(t);
+  const writes = [];
+  async function api(path, data) {
+    if (path === "/search") return f.api(path, data);
+    f.events.push(path);
+    assert.equal(data.thread, "gear");
+    const head = turns.at(-1)?.id ?? 0;
+    if (path === "/threads/history")
+      return { head, total: turns.length, turns, next: null };
+    assert.equal(data.head, head);
+    writes.push(data);
+    assert.equal(path, "/threads/append");
+    return { id: head + 1 };
+  }
+  return { ...f, writes, command: (...args) => questionCommand(api, args) };
+}
+
+test("invalid thread commands never read, write or send a prompt", async (t) => {
+  const { command, events } = threadFixture(t);
+  for (const args of [
+    ["chat"],
+    ["chat", "gear"],
+    ["chat", "gear", "  "],
+    ["chat", "gear", "界".repeat(1400)],
+    ["chat", "gear", message, "{"],
+    ["chat", "gear", message, "{}", "extra"],
+    ["chat", "gear", message, '{"chatModel":"remote:cloud"}'],
+    ["chat", "gear", message, '{"thread":"other"}'],
+    ["ask", message, "{}", "extra"],
+    ["threads", "gear", "extra"],
+    ["history", "gear", "7", "extra"],
+    ["forget-thread", "gear"],
+    ["forget-thread", "gear", "7", "extra"],
+  ])
+    await assert.rejects(command(...args));
+  for (const thread of ["", "a".repeat(65), "-flag", "a/b", "a b", ".."]) {
+    await assert.rejects(command("threads", thread));
+    await assert.rejects(command("chat", thread, message));
+    await assert.rejects(command("history", thread));
+    await assert.rejects(command("forget-thread", thread, "7"));
+  }
+  for (const id of [
+    "",
+    "0",
+    "-1",
+    "01",
+    " 1",
+    "3.5",
+    "1e2",
+    "0xff",
+    "9007199254740992",
+    "--confirm",
+  ]) {
+    await assert.rejects(command("history", "gear", id));
+    await assert.rejects(command("forget-thread", "gear", id));
+  }
+  assert.deepEqual(events, []);
+});
+
+test("only chat opts into saving excerpts and empty results offline", async (t) => {
+  const { command, events, writes, pages } = threadFixture(t);
+  const excerpt = await command("ask", message);
+  assert.deepEqual(events, ["/search"]);
+  assert.deepEqual(await command("chat", "gear", message), {
+    ...excerpt,
+    thread: "gear",
+    id: 1,
+  });
+  assert.deepEqual(events, [
+    "/search",
+    "/threads/history",
+    "/search",
+    "/threads/append",
+  ]);
+  assert.equal(writes[0].status, "excerpts");
+  assert.equal(writes[0].model, null);
+  assert.deepEqual(writes[0].inputs, [hit.id]);
+  pages.push([]);
+  const empty = await command("chat", "gear", message);
+  assert.equal(empty.reason, "no_hits");
+  assert.equal(writes[1].status, "insufficient");
+  assert.deepEqual(writes[1].inputs, []);
+});
+
+test("chat gives only recent dialogue to the selected model and saves every search input", async (t) => {
+  const turns = Array.from({ length: 6 }, (_, i) => ({
+    id: i + 1,
+    question: "q" + i,
+    answer: "a" + i,
+    model: "old",
+    inputs: [74],
+  }));
+  const { command, pages, replies, inputs, writes, queries, events } =
+    threadFixture(t, turns);
+  pages.push([hit, { ...hit, id: 8, ordinal: 3, body: "Uncited context" }]);
+  replies.push(draft, approved);
+  const result = await command(
+    "chat",
+    "gear",
+    message,
+    JSON.stringify({ ...chat, embedModel: "local-embed" }),
+  );
+  assert.deepEqual(events, [
+    "/threads/history",
+    "embed",
+    "/search",
+    "chat",
+    "chat",
+    "/threads/append",
+  ]);
+  assert.deepEqual(
+    inputs[0].history,
+    turns.slice(-4).map(({ question, answer }) => ({ question, answer })),
+  );
+  assert.equal(inputs[1].history, undefined);
+  assert.deepEqual(writes, [
+    {
+      thread: "gear",
+      head: 6,
+      question: message,
+      model: chat.chatModel,
+      status: "answered",
+      answer: draft.answer,
+      citations: [
+        { source_id: hit.source_id, ordinal: hit.ordinal, quote: hit.body },
+      ],
+      inputs: [11, 8],
+      embedding: queries[0].embedding,
+    },
+  ]);
+  assert.equal(result.id, 7);
+});
+
+test("chat aborts on transport failure and withholds answers when saving fails", async (t) => {
+  const { command, events, replies, writes } = threadFixture(t);
+  replies.push(null);
+  await assert.rejects(
+    command("chat", "gear", message, JSON.stringify(chat)),
+    /model unavailable/i,
+  );
+  assert.deepEqual(writes, []);
+  assert.deepEqual(events, ["/threads/history", "/search", "chat"]);
+  const api = async (path) => {
+    if (path === "/threads/history") return { head: 1, turns: [] };
+    if (path === "/search") return { hits: [hit], semantic: "off" };
+    assert.equal(path, "/threads/append");
+    throw new Error("Conflict");
+  };
+  replies.push(draft, approved);
+  await assert.rejects(
+    questionCommand(api, ["chat", "gear", message, JSON.stringify(chat)]),
+    /Conflict/,
+  );
+});
+
+test("threads and history forward one page at a time and preserve totals and cursors", async () => {
+  const requests = [];
+  const thread = "Gear-2";
+  const listing = { threads: [{ thread, head: 17, total: 11 }], next: thread };
+  const history = { head: 17, total: 11, turns: [{ id: 8 }], next: 8 };
+  const api = async (path, data) => {
+    requests.push([path, data]);
+    return path === "/threads/list" ? listing : history;
+  };
+  const page = await questionCommand(api, ["threads"]);
+  assert.deepEqual(page, listing);
+  await questionCommand(api, ["threads", page.next]);
+  const recent = await questionCommand(api, ["history", thread]);
+  assert.deepEqual(recent, history);
+  await questionCommand(api, ["history", thread, String(recent.next)]);
+  assert.deepEqual(requests, [
+    ["/threads/list", {}],
+    ["/threads/list", { after: thread }],
+    ["/threads/history", { thread }],
+    ["/threads/history", { thread, beforeId: 8 }],
+  ]);
+});
+
+test("forget-thread uses the reviewed head without refreshing it on conflict", async () => {
+  const requests = [];
+  const api = async (path, data) => {
+    requests.push([path, data]);
+    if (data.head !== 9) throw new Error("Conflict");
+    return { deleted: 2 };
+  };
+  await assert.rejects(
+    questionCommand(api, ["forget-thread", "gear", "7"]),
+    /Conflict/,
+  );
+  assert.deepEqual(await questionCommand(api, ["forget-thread", "gear", "9"]), {
+    deleted: 2,
+  });
+  assert.deepEqual(requests, [
+    ["/threads/forget", { thread: "gear", head: 7 }],
+    ["/threads/forget", { thread: "gear", head: 9 }],
+  ]);
+});
 
 test("native ask defaults to excerpts and requires explicit local model options", async (t) => {
   t.mock.property(process, "env", {

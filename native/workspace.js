@@ -497,7 +497,7 @@ forget.addEventListener("click", () => {
   post(
     "/forget",
     target,
-    ({ versions, deferred, relationships, confirm }) => {
+    ({ versions, deferred, relationships, turns, confirm }) => {
       confirmation = confirm;
       byId("impact").textContent =
         "This removes " +
@@ -508,6 +508,11 @@ forget.addEventListener("click", () => {
           ? " It also removes " +
             relationships +
             (relationships === 1 ? " relationship." : " relationships.")
+          : "") +
+        (turns
+          ? " It also removes " +
+            turns +
+            (turns === 1 ? " saved turn." : " saved turns.")
           : "") +
         (deferred ? " The pending retry will be cancelled." : "") +
         (target.key.startsWith("loom-sync:")

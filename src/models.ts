@@ -142,7 +142,7 @@ export async function propose(
   if (chat.provider === "extract") {
     const excerpts = hits.map(
       (h, i) =>
-        `[${i + 1}] ${h.starts.slice(0, 10)} · ${h.title}\n${h.body.slice(0, 450)}`,
+        `[${i + 1}] ${h.starts.slice(0, 10)} · ${h.title}\n${Array.from(h.body).slice(0, 450).join("")}`,
     );
     return {
       status: "excerpts" as const,

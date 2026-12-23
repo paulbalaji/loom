@@ -24,13 +24,14 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             try validateObject(scanner, alloc, false);
             continue;
         }
-        const items = root and (std.mem.eql(u8, name, "items") or std.mem.eql(u8, name, "deferred"));
+        const items = root and (std.mem.eql(u8, name, "items") or std.mem.eql(u8, name, "deferred") or std.mem.eql(u8, name, "citations"));
         const removed = root and std.mem.eql(u8, name, "removed");
         const vector = std.mem.eql(u8, name, "vector");
-        if (items or removed or vector or std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
+        const inputs = root and std.mem.eql(u8, name, "inputs");
+        if (items or removed or inputs or vector or std.mem.eql(u8, name, "aliases") or std.mem.eql(u8, name, "entities")) {
             if (try scanner.next() != .array_begin) return error.InvalidInput;
             const max: usize = if (items or removed) 10 else if (vector) 8192 else 32;
-            const element: std.json.TokenType = if (items) .object_begin else if (vector) .number else .string;
+            const element: std.json.TokenType = if (items) .object_begin else if (vector or inputs) .number else .string;
             var n: usize = 0;
             while (try scanner.peekNextTokenType() == element) {
                 if (n == max) return error.InvalidInput;
@@ -39,9 +40,9 @@ fn validateObject(scanner: *std.json.Scanner, alloc: Allocator, root: bool) !voi
             }
             if (try scanner.next() != .array_end) return error.InvalidInput;
         } else {
-            const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal") or std.mem.eql(u8, name, "revision");
+            const numeric = std.mem.eql(u8, name, "limit") or std.mem.eql(u8, name, "ordinal") or std.mem.eql(u8, name, "revision") or std.mem.eql(u8, name, "head") or std.mem.eql(u8, name, "beforeId");
             const actual = try scanner.peekNextTokenType();
-            const nullable = root and std.mem.eql(u8, name, "expected") and actual == .null;
+            const nullable = root and actual == .null and (std.mem.eql(u8, name, "expected") or std.mem.eql(u8, name, "model"));
             const expected: std.json.TokenType = if (numeric) .number else .string;
             if (actual != expected and !nullable) return error.InvalidInput;
             try scanner.skipValue();

@@ -74,6 +74,21 @@ test("restore recovers committed WAL history, citations and aliases without cred
   const query = { q: "Willow", entity: "Ada" };
   const expected = await api("/search", query);
   assert.equal(expected.hits[0].source_id, current.id);
+  const thread = "trip-planning";
+  const question = "Where does the Willow trip depart?";
+  const { id: head } = await api("/threads/append", {
+    thread,
+    head: 0,
+    question,
+    answer: "Willow Wharf",
+    status: "answered",
+    model: "fixture",
+    citations: [{ source_id: current.id, ordinal: 0, quote: "Willow Wharf" }],
+    inputs: [expected.hits[0].id],
+  });
+  const history = await api("/threads/history", { thread });
+  assert.equal(history.head, head);
+  assert.equal(history.turns[0].question, question);
   await service.crash();
   assert.ok(statSync(service.file + "-wal").size > 0);
 
@@ -87,7 +102,15 @@ test("restore recovers committed WAL history, citations and aliases without cred
   }
   assert.equal(statSync(file).mode & 0o777, 0o600);
   const encrypted = readFileSync(file);
-  for (const value of [note.raw, note.key, owner, reader, "SQLite format 3"])
+  for (const value of [
+    note.raw,
+    note.key,
+    owner,
+    reader,
+    thread,
+    question,
+    "SQLite format 3",
+  ])
     assert.ok(!encrypted.includes(value));
   run("create", 1);
   assert.deepEqual(readFileSync(file), encrypted);
@@ -100,6 +123,7 @@ test("restore recovers committed WAL history, citations and aliases without cred
   const recovered = await service.start({ LOOM_DB: path });
   assert.deepEqual(await recovered("/search", query), expected);
   assert.deepEqual(await recovered("/relationships/search", {}), links);
+  assert.deepEqual(await recovered("/threads/history", { thread }), history);
   const { hits } = await recovered("/search", { q: "Cedar", asOf });
   assert.equal(hits[0].source_id, previous.id);
   assert.equal(
@@ -107,9 +131,16 @@ test("restore recovers committed WAL history, citations and aliases without cred
     note.raw,
   );
   assert.equal((await recovered("/sources", note)).inserted, false);
+  await recovered("/sources", { ...note, raw: "Depart from Ash Quay." });
+  assert.deepEqual(await recovered("/threads/history", { thread }), {
+    head: 0,
+    total: 0,
+    next: null,
+    turns: [],
+  });
 });
 
-for (const version of [1, 2, 3])
+for (const version of [1, 2, 3, 4])
   test(`version ${version} snapshots reopen through the native schema upgrade`, async (t) => {
     const { service, restored, run } = fixture(t);
     const api = await service.start();
@@ -118,8 +149,12 @@ for (const version of [1, 2, 3])
     const db = new DatabaseSync(service.file);
     try {
       db.exec(
-        "DROP INDEX recent_sources; DROP TABLE relationships; PRAGMA user_version=3",
+        "DROP TRIGGER invalidate_turns_on_edit; DROP TRIGGER invalidate_turns_on_delete; DROP TABLE turn_inputs; DROP TABLE turns; PRAGMA user_version=4",
       );
+      if (version < 4)
+        db.exec(
+          "DROP INDEX recent_sources; DROP TABLE relationships; PRAGMA user_version=3",
+        );
       if (version < 3)
         db.exec("DROP TABLE briefing_delivery; PRAGMA user_version=2");
       if (version === 1)
@@ -135,6 +170,12 @@ for (const version of [1, 2, 3])
       LOOM_DB: join(restored, "archive.sqlite"),
     });
     assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
+    assert.deepEqual(await recovered("/threads/history", { thread: "trip" }), {
+      head: 0,
+      total: 0,
+      next: null,
+      turns: [],
+    });
     assert.deepEqual(await recovered("/relationships/search", {}), {
       relationships: [],
       next: null,
@@ -239,4 +280,18 @@ test("create refuses damaged originals, missing FTS rows, unknown schemas and pu
   chmodSync(service.file, 0o644);
   assert.match(run("create", 1), /private/);
   assert.equal(existsSync(file), false);
+});
+
+test("create refuses a snapshot missing a conversation invalidation trigger", async (t) => {
+  const { service, file, run } = fixture(t);
+  await service.start();
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("DROP TRIGGER invalidate_turns_on_delete");
+    assert.match(run("create", 1), /Incomplete native schema/);
+    assert.equal(existsSync(file), false);
+  } finally {
+    db.close();
+  }
 });

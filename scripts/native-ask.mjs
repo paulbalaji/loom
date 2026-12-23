@@ -15,7 +15,60 @@ const settings = z.strictObject({
   embedModel: localModel.optional(),
 });
 
-export async function ask(api, message, options = {}) {
+function threadName(name) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name ?? ""))
+    throw new Error(
+      "Expected a thread name of 1 to 64 letters, digits, dots, underscores or hyphens starting with a letter or digit",
+    );
+  return name;
+}
+
+function turnId(raw) {
+  const id = Number(raw);
+  if (!/^[1-9][0-9]*$/.test(raw) || !Number.isSafeInteger(id))
+    throw new Error("Expected a positive turn ID from history");
+  return id;
+}
+
+export async function questionCommand(api, [command, ...args]) {
+  if (command === "threads") {
+    if (args.length > 1) throw new Error("Expected threads [AFTER_NAME]");
+    return api(
+      "/threads/list",
+      args.length ? { after: threadName(args[0]) } : {},
+    );
+  }
+  const thread = command === "ask" ? undefined : threadName(args.shift());
+  if (command === "history") {
+    if (args.length > 1) throw new Error("Expected history THREAD [BEFORE_ID]");
+    return api(
+      "/threads/history",
+      args.length ? { thread, beforeId: turnId(args[0]) } : { thread },
+    );
+  }
+  if (command === "forget-thread") {
+    if (args.length !== 1)
+      throw new Error("Expected forget-thread THREAD HEAD");
+    return api("/threads/forget", { thread, head: turnId(args[0]) });
+  }
+  if (command !== "chat" && command !== "ask")
+    throw new Error("Unknown question command");
+  if (args.length < 1 || args.length > 2)
+    throw new Error("Expected a question and optional JSON options");
+  let options;
+  try {
+    options = JSON.parse(args[1] ?? "{}");
+  } catch {
+    throw new Error("Expected JSON options for " + command);
+  }
+  return question(api, args[0], options, thread);
+}
+
+export function ask(api, message, options = {}) {
+  return question(api, message, options);
+}
+
+async function question(api, message, options, thread) {
   const parsed = settings.safeParse(options);
   if (!parsed.success)
     throw new Error("Expected optional local chatModel and embedModel names");
@@ -27,6 +80,11 @@ export async function ask(api, message, options = {}) {
   if (!chat.success)
     throw new Error("Expected a non-empty question up to 4000 characters");
   const q = chat.data.message;
+  if (thread && (Buffer.byteLength(q) > 4000 || q.includes("\0")))
+    throw new Error(
+      "Expected a question of at most 4000 UTF-8 bytes without NUL",
+    );
+  const prior = thread ? await api("/threads/history", { thread }) : null;
   const query = { q, limit: 5 };
   if (embedModel) {
     const embedding = await queryEmbedding(embedModel, q);
@@ -39,10 +97,36 @@ export async function ask(api, message, options = {}) {
       { OLLAMA_CHAT_MODEL: chatModel },
       chat.data,
       hits,
-      [],
+      chatModel && prior
+        ? prior.turns
+            .slice(-4)
+            .map(({ question, answer }) => ({ question, answer }))
+        : [],
     );
   } catch {
     throw new Error("Local chat model unavailable");
+  }
+  const result = {
+    ...response,
+    semantic: embedModel && !query.embedding ? "unavailable" : semantic,
+  };
+  if (thread) {
+    // The owner endpoint checks the thread head and repeats this search
+    // inside the write transaction. Never print a turn that failed to save.
+    const { id } = await api("/threads/append", {
+      thread,
+      head: prior.head,
+      question: q,
+      model: chatModel ?? null,
+      status: response.status,
+      answer: response.answer,
+      citations: response.citations,
+      inputs: hits.map((hit) => hit.id),
+      embedding: query.embedding,
+    });
+    if (!Number.isSafeInteger(id) || id < 1)
+      throw new Error("Could not confirm the saved turn");
+    return { ...result, thread, id };
   }
   if (response.status === "answered") {
     // Generation can take seconds. Recheck every input, even uncited context,
@@ -51,8 +135,5 @@ export async function ask(api, message, options = {}) {
     if (!isDeepStrictEqual(current.hits, hits) || current.semantic !== semantic)
       throw new Error("Search results changed during generation. Ask again.");
   }
-  return {
-    ...response,
-    semantic: embedModel && !query.embedding ? "unavailable" : semantic,
-  };
+  return result;
 }

@@ -13,17 +13,10 @@ const api = native
 
 async function run() {
   if (native) {
-    if (command === "ask") {
-      const { ask } = await import("./native-ask.mjs");
-      if (options !== undefined)
-        throw new Error("Expected a question and optional JSON options");
-      let settings;
-      try {
-        settings = JSON.parse(extra ?? "{}");
-      } catch {
-        throw new Error("Expected JSON options for ask");
-      }
-      return ask(api, arg, settings);
+    const questions = ["ask", "chat", "threads", "history", "forget-thread"];
+    if (questions.includes(command)) {
+      const { questionCommand } = await import("./native-ask.mjs");
+      return questionCommand(api, args);
     }
     const files = new Map([
       ["provider-page", "/sync/page"],
@@ -39,6 +32,7 @@ async function run() {
       ["relationships", "/relationships/search"],
     ]);
     const commands = [
+      ...questions,
       ...files.keys(),
       "provider-export",
       "index",

@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2, 3, 4].includes(version)
+    ![1, 2, 3, 4, 5].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -82,6 +82,13 @@ function verify(db) {
       "relationships",
       "id,revision,recorded_at,status,source_id,ordinal,subject_id,subject,relation,object_id,object,valid_from,valid_until",
     );
+  if (version >= 5) {
+    tables.set(
+      "turns",
+      "id,thread,question,answer,status,model,citations,created_at",
+    );
+    tables.set("turn_inputs", "turn_id,passage_id,position");
+  }
   const columns = db.prepare(
     "SELECT name FROM pragma_table_info(?) ORDER BY cid",
   );
@@ -107,7 +114,13 @@ function verify(db) {
       .prepare(
         "SELECT count(*) n FROM sqlite_schema WHERE type='trigger' AND name IN ('index_passage','forget_passage')",
       )
-      .get().n !== 2
+      .get().n !== 2 ||
+    (version >= 5 &&
+      db
+        .prepare(
+          "SELECT count(*) n FROM sqlite_schema WHERE type='trigger' AND tbl_name='sources' AND name IN ('invalidate_turns_on_edit','invalidate_turns_on_delete')",
+        )
+        .get().n !== 2)
   )
     throw new BackupError("Incomplete native schema.");
   if (

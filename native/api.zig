@@ -3,6 +3,7 @@ const semantic = @import("semantic.zig");
 const sync = @import("sync.zig");
 const relationships = @import("relationships.zig");
 const records = @import("records.zig");
+const threads = @import("threads.zig");
 const Archive = @import("archive.zig").Archive;
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
@@ -65,8 +66,7 @@ const tail = " p.starts DESC,p.id DESC LIMIT ?6)";
 const browse = select ++ scope ++ " ORDER BY" ++ tail;
 const matched = select ++ " JOIN fulltext ON fulltext.rowid=p.id" ++ scope ++ " AND fulltext MATCH ?7 ORDER BY bm25(fulltext,3,1,2)," ++ tail;
 
-fn search(db: *Archive, alloc: Allocator, body: Text) !Text {
-    const s = try records.parse(Search, alloc, body);
+pub fn search(db: *Archive, alloc: Allocator, s: Search) !Text {
     if (s.limit < 1 or s.limit > 20) return error.InvalidInput;
     if (s.kind) |k| try records.kind(k);
     const from = if (s.from) |v| try records.instant(alloc, v) else "";
@@ -147,7 +147,9 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
         \\ WHERE s.kind=? AND s.source_key=? GROUP BY r.id ORDER BY r.id
         \\)
     , &args) orelse return error.Sqlite;
-    const confirm = records.digest(try std.mem.concat(alloc, u8, &.{ snapshot, pending_item orelse "", links }));
+    const turns = try db.query(alloc, comptime "SELECT json_group_array(id) FROM (" ++
+        @import("archive.zig").affectedTurns("s.kind=? AND s.source_key=?") ++ " ORDER BY t.id)", &args) orelse return error.Sqlite;
+    const confirm = records.digest(try std.mem.concat(alloc, u8, &.{ snapshot, pending_item orelse "", links, turns }));
     if (request.confirm) |value| {
         if (!eq(value, &confirm)) return error.Conflict;
         if (synced) {
@@ -159,9 +161,11 @@ fn forget(db: *Archive, alloc: Allocator, body: Text) !Text {
         return records.json(alloc, .{ .deleted = true, .versions = versions });
     }
     const total = try db.query(alloc, "SELECT json_array_length(?)", &.{links}) orelse return error.Sqlite;
+    const turn_count = try db.query(alloc, "SELECT json_array_length(?)", &.{turns}) orelse return error.Sqlite;
     const preview = try records.json(alloc, .{
         .versions = versions,
         .relationships = try std.fmt.parseInt(usize, total, 10),
+        .turns = try std.fmt.parseInt(usize, turn_count, 10),
         .deferred = pending_item != null,
         .confirm = @as(Text, &confirm),
     });
@@ -221,7 +225,11 @@ pub const Api = struct {
         if (eq(path, "/sync/state")) return sync.state(self.db, alloc, body);
         if (eq(path, "/briefing/due")) return @import("briefing.zig").due(self.db, alloc, body);
         if (eq(path, "/briefing")) return @import("briefing.zig").briefing(self.db, alloc, body);
-        if (eq(path, "/search")) return search(self.db, alloc, body);
+        if (eq(path, "/search")) return search(self.db, alloc, try records.parse(Search, alloc, body));
+        if (eq(path, "/threads/list")) return threads.list(self.db, alloc, body);
+        if (eq(path, "/threads/history")) return threads.history(self.db, alloc, body);
+        if (eq(path, "/threads/append")) return threads.append(self.db, alloc, body);
+        if (eq(path, "/threads/forget")) return threads.forget(self.db, alloc, body);
         if (eq(path, "/identity")) return identity(self.db, alloc, body);
         if (eq(path, "/relationships")) return relationships.propose(self.db, alloc, body);
         if (eq(path, "/relationships/review")) return relationships.review(self.db, alloc, body);

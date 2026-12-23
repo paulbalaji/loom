@@ -86,6 +86,37 @@ const schema_v4 =
     \\PRAGMA user_version=4;
 ;
 
+// Later turns may have consumed any earlier answer through a chain of
+// follow-ups. Use the same suffixes for the forget preview and both triggers.
+pub fn affectedTurns(comptime condition: []const u8) [:0]const u8 {
+    return
+    \\SELECT t.id FROM turns t JOIN (
+    \\ SELECT u.thread,min(u.id) first_id FROM sources s
+    \\ JOIN passages p ON p.source_id=s.id JOIN turn_inputs i ON i.passage_id=p.id
+    \\ JOIN turns u ON u.id=i.turn_id WHERE
+    ++ " " ++ condition ++ " GROUP BY u.thread) a ON a.thread=t.thread AND t.id>=a.first_id";
+}
+
+const invalidate = " BEGIN DELETE FROM turns WHERE id IN (" ++ affectedTurns("s.id=OLD.id") ++ "); END;";
+const schema_v5 =
+    \\CREATE TABLE turns(
+    \\ id INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL,
+    \\ question TEXT NOT NULL, answer TEXT NOT NULL,
+    \\ status TEXT NOT NULL CHECK(status IN ('excerpts','answered','insufficient')),
+    \\ model TEXT, citations TEXT NOT NULL CHECK(json_type(citations)='array'),
+    \\ created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    \\);
+    \\CREATE INDEX turns_by_thread ON turns(thread,id);
+    \\CREATE TABLE turn_inputs(
+    \\ turn_id INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+    \\ passage_id INTEGER NOT NULL REFERENCES passages(id), position INTEGER NOT NULL,
+    \\ PRIMARY KEY(turn_id,position)
+    \\);
+    \\CREATE INDEX turns_by_passage ON turn_inputs(passage_id);
+    \\CREATE TRIGGER invalidate_turns_on_edit BEFORE UPDATE OF superseded_at ON sources
+    \\ WHEN NEW.superseded_at IS NOT NULL
+++ invalidate ++ "CREATE TRIGGER invalidate_turns_on_delete BEFORE DELETE ON sources" ++ invalidate ++ "PRAGMA user_version=5;";
+
 pub const Archive = struct {
     db: *Db,
 
@@ -111,20 +142,23 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3,4,5)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
             \\      AND name IN ('sync_state','sync_exclusions','sync_deferred','embeddings'))=4)
             \\   AND (user_version<3 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='briefing_delivery'))
             \\   AND (user_version<4 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='relationships'))
+            \\   AND (user_version<5 OR ((SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('turns','turn_inputs'))=2
+            \\   AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='sources'
+            \\     AND name IN ('invalidate_turns_on_edit','invalidate_turns_on_delete'))=2))
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         const version = if (std.mem.eql(u8, state, "empty")) 0 else try std.fmt.parseInt(usize, state, 10);
-        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4 };
+        const migrations = [_][:0]const u8{ schema, schema_v2, schema_v3, schema_v4, schema_v5 };
         for (migrations[version..]) |migration| try self.exec(migration);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
@@ -331,7 +365,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=5");
+    try db.exec("PRAGMA user_version=6");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
