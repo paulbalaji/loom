@@ -95,7 +95,8 @@ function cosine(a: number[], b: number[]) {
   let dot = 0,
     left = 0,
     right = 0;
-  for (const [i, x] of a.entries()) {
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
     const y = b[i]!;
     dot += x * y;
     left += x * x;
