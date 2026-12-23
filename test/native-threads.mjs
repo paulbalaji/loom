@@ -289,6 +289,12 @@ test("a deferred calendar input pauses its thread even outside the latest histor
 
   const pier = await draft(api, thread, "Pier");
   assert.equal(pier.inputs.length, 1);
+  await api("/sync/page", {
+    provider: "gmail",
+    account: calendar.account,
+    items: [],
+    deferred: [{ key: event.key, reason: "oversize" }],
+  });
   await append(api, pier);
   const prefix = await history(api);
   const saved = await append(api, await draft(api));

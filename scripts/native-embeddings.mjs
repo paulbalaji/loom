@@ -1,12 +1,15 @@
+import { z } from "zod";
 import { embed } from "../src/models.ts";
 
+export const localModel = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[a-z0-9][a-z0-9._:/-]*$/i)
+  .refine((name) => !/[:-]cloud(?:$|:)/i.test(name));
+
 function checkModel(model) {
-  if (
-    !model ||
-    model.trim() !== model ||
-    Buffer.byteLength(model) > 256 ||
-    model.includes("\0")
-  )
+  if (!localModel.safeParse(model).success)
     throw new Error("Expected a local embedding model name");
 }
 

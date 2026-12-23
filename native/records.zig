@@ -212,7 +212,6 @@ pub const Source = struct {
         const title = s.title orelse s.key;
         if (std.mem.eql(u8, s.kind, "whatsapp")) {
             const messages = try whatsapp.parse(alloc, s.raw, s.dateOrder.?, s.offset.?);
-            if (messages.len == 0) return error.InvalidInput;
             for (messages) |message| {
                 var names: []const Text = entities.items;
                 if (message.sender) |sender| {
