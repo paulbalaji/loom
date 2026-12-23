@@ -39,7 +39,7 @@ summary:hover {
   outline-offset: 5px;
 }
 .wrap {
-  width: min(87%, 1240px);
+  width: min(88%, clamp(68rem, 192svh, 88rem));
   margin-inline: auto;
 }
 
@@ -61,7 +61,8 @@ footer,
   justify-content: space-between;
 }
 header {
-  padding-block: 26px;
+  gap: clamp(20px, 3vw, 50px);
+  padding-block: clamp(10px, 2.7svh, 26px);
   border-bottom: 1px solid var(--rule);
 }
 .brand {
@@ -71,22 +72,30 @@ header {
   letter-spacing: -0.065em;
 }
 nav,
+.repo,
 .actions,
 .button {
   font-size: 15px;
   font-weight: 500;
 }
 nav {
-  gap: clamp(24px, 3vw, 50px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 clamp(20px, 3vw, 50px);
+}
+header nav {
+  margin-left: auto;
 }
 nav a {
   padding-block: 12px;
 }
-nav span {
+nav span,
+.repo span {
   font-size: 1.08em;
   margin-left: 2px;
 }
 .repo {
+  white-space: nowrap;
   border: 1px solid;
   border-radius: 24px;
   padding: 10px 19px;
@@ -95,7 +104,7 @@ nav span {
   display: grid;
   grid-template-columns: 1.07fr 1fr;
   align-items: center;
-  padding-block: clamp(50px, 5vw, 80px);
+  padding-block: clamp(1.5rem, min(5vw, 6svh), 5rem);
 }
 .label,
 pre {
@@ -127,7 +136,7 @@ blockquote {
 }
 h1 {
   margin: 0.35em 0 0.3em -0.04em;
-  font-size: clamp(58px, 7.35vw, 105px);
+  font-size: clamp(3rem, min(7.35vw, 13svh), 7.35rem);
   line-height: 0.94;
   letter-spacing: -0.061em;
 }
@@ -146,7 +155,8 @@ p.lead {
 }
 .actions {
   gap: clamp(24px, 2.5vw, 38px);
-  margin-top: 38px;
+  margin-top: clamp(18px, 4svh, 38px);
+  flex-wrap: wrap;
 }
 .button {
   background: var(--ink);
@@ -171,14 +181,15 @@ p.lead {
   padding-block: 12px;
 }
 .weave {
-  width: 100%;
+  width: min(100%, 74svh);
+  justify-self: center;
   height: auto;
   display: block;
 }
 
 #how {
   border-top: 1px solid var(--rule);
-  padding-block: 36px clamp(72px, 7vw, 112px);
+  padding-block: clamp(24px, 4svh, 36px) clamp(40px, min(7vw, 10svh), 112px);
 }
 #how h2 {
   color: var(--soft);
@@ -187,7 +198,7 @@ ol {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 5%;
-  margin-top: 50px;
+  margin-top: clamp(24px, 6svh, 50px);
   list-style: none;
   padding: 0;
   counter-reset: step;
@@ -215,7 +226,7 @@ h3 {
   grid-template-columns: 1fr 1fr;
   align-items: center;
   gap: 7%;
-  padding-block: clamp(64px, 8vw, 120px);
+  padding-block: clamp(36px, min(8vw, 12svh), 120px);
 }
 .sample h2,
 #roadmap-title,
@@ -271,12 +282,14 @@ pre {
   margin-bottom: 0;
 }
 #roadmap {
-  padding-top: clamp(60px, 6vw, 90px);
+  padding-top: clamp(32px, min(6vw, 10svh), 90px);
   border-bottom: 1px solid var(--rule);
 }
 .roadmap-heading {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 12px;
   justify-content: space-between;
   margin-bottom: 14px;
 }
@@ -341,7 +354,7 @@ pre {
 }
 .start {
   gap: 40px;
-  padding-block: clamp(68px, 7vw, 112px);
+  padding-block: clamp(40px, min(7vw, 10svh), 112px);
 }
 .start p {
   max-width: 32em;
@@ -355,15 +368,34 @@ footer .brand {
   gap: 8px;
 }
 
+@media (min-width: 1080px) {
+  .phase a {
+    grid-template-columns: 30% 1fr auto;
+    column-gap: clamp(20px, 3vw, 48px);
+    padding-block: clamp(18px, 2.6svh, 26px);
+  }
+  .phase a .label {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .phase p {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .phase h3 {
+    margin-top: 0;
+    padding-top: clamp(24px, 3.6svh, 36px);
+  }
+}
 @media (max-width: 920px) {
   .wrap {
-    width: 90%;
+    width: 92%;
   }
   .hero {
-    grid-template-columns: 1.15fr 1fr;
+    grid-template-columns: 1.2fr 1fr;
   }
   .actions {
-    gap: 20px;
+    gap: 16px;
   }
   .button {
     padding-inline: 20px;
@@ -377,11 +409,8 @@ footer .brand {
   }
 }
 @media (max-width: 740px) {
-  .wrap {
-    width: min(88%, 520px);
-  }
   header {
-    padding-block: 18px;
+    gap: 16px;
   }
   .brand {
     font-size: 26px;
@@ -391,51 +420,41 @@ footer .brand {
     width: 30px;
     height: 30px;
   }
-  nav {
-    gap: 16px;
+  nav,
+  .repo {
     font-size: 14px;
   }
-  .docs {
-    display: none;
+  nav {
+    gap: 0 16px;
   }
   .repo {
     border: none;
     padding-inline: 0;
   }
-  .hero,
   .sample,
   ol {
     grid-template-columns: 1fr;
   }
-  .hero {
-    padding-block: 56px 40px;
-    gap: 42px;
+  .actions {
+    gap: 12px;
   }
   .label {
     font-size: 11px;
   }
   h1 {
-    font-size: clamp(42px, 14.1vw, 80px);
-    margin-block: 0.45em;
+    font-size: min(8vw, 13svh);
   }
   p.lead {
     padding: 0;
     font-size: 17px;
   }
-  .actions {
-    gap: 24px;
-    margin-top: 28px;
-  }
+
   .actions,
   .button {
     font-size: 14px;
   }
   .button {
     padding: 14px 18px;
-  }
-  .weave {
-    width: 94%;
-    margin: auto;
   }
   ol {
     gap: 34px;
@@ -449,6 +468,7 @@ footer .brand {
     font-size: 30px;
   }
   .sample {
+    width: min(92%, 32rem);
     gap: 40px;
   }
   .phase {
@@ -472,22 +492,124 @@ footer .brand {
     font-size: 22px;
   }
 }
-@media (max-width: 440px) {
-  header a[href="#how"] {
-    display: none;
+@media (max-width: 620px) {
+  .wrap {
+    width: min(90%, 32rem);
+  }
+  header {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0;
+    padding-block: 10px 0;
+  }
+  .repo {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  header nav {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    margin: 0;
+  }
+  footer {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: min(100svh - 6.5rem, 55rem);
+    min-height: min-content;
+    padding-block: clamp(16px, 3svh, 36px);
+    gap: clamp(16px, 3svh, 32px);
+  }
+  .weave {
+    width: min(94%, 25rem);
+    align-self: center;
+    min-height: 7rem;
+    flex: 1 1 0;
+    object-fit: contain;
+  }
+  h1 {
+    font-size: clamp(2.5rem, min(14.6vw, 9.5svh), 5rem);
+    line-height: 1;
+  }
+  .actions {
+    gap: 8px clamp(10px, 5vw, 24px);
+  }
+  .sample {
+    gap: 28px;
+  }
+  .sample h2,
+  #roadmap-title,
+  .start h2 {
+    font-size: clamp(32px, 10vw, 48px);
+  }
+  blockquote {
+    margin-block: 24px;
+  }
+  .phase a {
+    gap: 8px;
+  }
+  .phase strong {
+    font-size: 24px;
+  }
+}
+@media (max-height: 500px) and (min-width: 621px) {
+  header {
+    padding-block: 4px;
+  }
+  .brand {
+    font-size: 24px;
+  }
+  .brand img {
+    width: 28px;
+    height: 28px;
+  }
+  .hero {
+    grid-template-columns: 1.4fr 1fr;
+    padding-block: 12px;
+  }
+  h1 {
+    font-size: clamp(40px, 12svh, 60px);
+    margin-block: 0.25em;
+  }
+  p.lead {
+    font-size: 16px;
+    line-height: 1.35;
+    max-width: 30em;
+  }
+  .actions {
+    margin-top: 12px;
+  }
+  .button {
+    padding-block: 12px;
+  }
+  .weave {
+    width: min(100%, 76svh);
+  }
+  blockquote {
+    margin-block: 20px;
+  }
+  .sample {
+    padding-block: 24px;
   }
 }
 @media (max-width: 365px) {
   .actions {
-    flex-wrap: wrap;
-    gap: 12px;
+    gap: 8px;
+  }
+  p.lead {
+    font-size: 16px;
+    line-height: 1.4;
   }
   .text-link {
     gap: 5px;
   }
   nav {
     font-size: 13px;
-    gap: 10px;
+    gap: 0 8px;
   }
   .brand {
     font-size: 22px;

@@ -20,6 +20,21 @@ jobs:
       - run: npm ci
       - run: npm run test:native
 
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium webkit
+      - run: npm run test:layout
+
   prototype:
     runs-on: ubuntu-latest
     timeout-minutes: 10
