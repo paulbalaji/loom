@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -781,6 +781,43 @@ test("backup verifies saved citations against each turn's own inputs", async (t)
   }
   run("create");
   run("restore");
+});
+
+test("restore discards an authenticated snapshot with a broken citation", async (t) => {
+  const { service, restored, file, key, run } = fixture(t);
+  const api = await service.start();
+  await api("/sources", note);
+  const turn = await questionCommand(api, ["chat", "travel", "Cedar"]);
+  assert.equal(turn.citations.length, 1);
+  await service.crash();
+
+  // Reproduce an older writer that did not validate the saved citations.
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("UPDATE turns SET citations=json_set(citations,'$[0].ordinal',1)");
+    const header = Buffer.from("LOOM-NATIVE\x01");
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", readFileSync(key), nonce);
+    cipher.setAAD(header);
+    writeFileSync(
+      file,
+      Buffer.concat([
+        header,
+        nonce,
+        cipher.update(db.serialize()),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]),
+      { mode: 0o600 },
+    );
+  } finally {
+    db.close();
+  }
+  assert.match(run("restore", 1), /Missing citation input/);
+  assert.equal(existsSync(restored), false);
+  assert.ok(
+    !readdirSync(service.cwd).some((name) => name.startsWith(".loom-restore-")),
+  );
 });
 
 test("create refuses a snapshot missing a conversation invalidation trigger", async (t) => {
