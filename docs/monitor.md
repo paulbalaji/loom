@@ -1,6 +1,6 @@
 # Worker alerts
 
-Use this check on the machine running the local Worker. Before upgrading, stop intake, let active work finish and stop the Worker. Apply migrations through [0011](../migrations/0011_tick_health.sql) with `npm run setup` and restart with `npm run dev`. Run `npm run loom -- watch` in a separate private terminal for local ticks, or use your normal schedule. The first check alerts until a tick finishes.
+Use this check on the machine running the local Worker. Before upgrading, stop intake, let active work finish and stop the Worker. Apply migrations through [0012](../migrations/0012_tick_failures.sql) with `npm run setup` and restart with `npm run dev`. Run `npm run loom -- watch` in a separate private terminal for local ticks, or use your normal schedule. The first check alerts until a tick finishes.
 
 ```sh
 node scripts/monitor.mjs --once
@@ -41,11 +41,13 @@ The process reads `LOOM_TOKEN` from the environment or the repository's `.dev.va
 
 The output includes UTC time, route, probe duration in milliseconds, state and fixed error classes. Valid samples include `queued` and `exhausted` counts for unexpired work, `uncertain` replies, and the oldest delays since eligibility and expiry in seconds. The delay starts when a job becomes due, including after backoff or lease expiry.
 
-D1 keeps one row with run counters, the latest completion time, the last successful scheduled completion time and the failing stage. `tickAgeSeconds` includes failed completions. `cronAgeSeconds` tracks successful scheduled completions only. Both are null before the first corresponding result. `tickFailure` names the stage of the newest completed run by start order, or is null. A late run cannot replace a newer result. [Restore](backup.md) starts fresh.
+D1 keeps one row with run and failure counters, the latest completion time, the last successful scheduled completion time and the failing stage. `tickAgeSeconds` includes failed completions. `cronAgeSeconds` tracks successful scheduled completions only. Both are null before the first corresponding result. `tickFailure` names the stage of the newest completed run by start order, or is null. A late run cannot replace a newer result. [Restore](backup.md) starts fresh.
 
-A later success can clear a failure between polls. A tick with no eligible passages or with embeddings disabled can succeed without contacting a model. A healthy sample cannot verify that all passages are indexed or that a provider is reachable.
+The continuous monitor compares `reminderFailures`, `whatsappFailures` and `indexingFailures` across valid samples. These count failed ticks by stage, including late failures. If indexing fails once and recovers before the next poll, a healthy sample prints `cleared` with `"failuresSinceLastCheck":{"indexing":1}`. An ongoing failure in the same stage stays quiet. An unreachable probe leaves the previous counts intact. The first valid sample, a decrease in any counter and each `--once` invocation establish a fresh baseline.
 
-The monitor keeps the previous alert classes and counts in memory until exit. It sends no external notifications and creates no log file. Terminal scrollback and any redirected output can reveal activity. Restrict access and clear those copies after the drill.
+A process killed before it records a result or a failed D1 status write can leave a gap in the counters. Check tick freshness separately. A tick with no eligible passages or with embeddings disabled can succeed without contacting a model. A healthy sample cannot verify that all passages are indexed or that a provider is reachable.
+
+The monitor keeps the previous alert classes and counts in memory until exit. D1 retains cumulative counts until the store is reset. There is no per-event history. It sends no external notifications and creates no log file. Terminal scrollback and any redirected output can reveal activity. Restrict access and clear those copies after the drill.
 
 ## Local drill
 

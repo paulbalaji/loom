@@ -71,6 +71,7 @@ test(
     assert.equal((await worker.scheduled()).outcome, "exception");
     const failed = await api("/ops");
     assert.equal(failed.tickFailure, "indexing");
+    assert.equal(failed.indexingFailures, 1);
     assert.equal(failed.cronAgeSeconds, null);
     const retry = worker.scheduled();
     try {
@@ -78,6 +79,7 @@ test(
       assert.deepEqual(await api("/tick", {}), { indexed: 1 });
       const manual = await api("/ops");
       assert.equal(manual.tickFailure, null);
+      assert.equal(manual.indexingFailures, 1);
       assert.equal(manual.cronAgeSeconds, null);
     } finally {
       finish.resolve(online());
@@ -113,11 +115,18 @@ test("maintenance failures preserve a fixed phase until the next completed run",
     });
     const status = await api("/ops");
     assert.equal(status.tickFailure, phase);
+    assert.equal(status.reminderFailures, 1);
+    assert.equal(status.whatsappFailures, phase === "whatsapp" ? 1 : 0);
+    assert.equal(status.indexingFailures, 0);
     assert.doesNotMatch(JSON.stringify(status), /private/);
     await db.prepare("DROP TRIGGER stop").run();
   }
   await api("/tick", {});
-  assert.equal((await api("/ops")).tickFailure, null);
+  const recovered = await api("/ops");
+  assert.equal(recovered.tickFailure, null);
+  assert.equal(recovered.reminderFailures, 1);
+  assert.equal(recovered.whatsappFailures, 1);
+  assert.equal(recovered.indexingFailures, 0);
 });
 
 test("a failed embedding reports only its stage until a searchable retry", async (t) => {
@@ -128,12 +137,16 @@ test("a failed embedding reports only its stage until a searchable retry", async
   const failed = await api("/ops");
   recent(failed.tickAgeSeconds, start);
   assert.equal(failed.tickFailure, "indexing");
+  assert.equal(failed.indexingFailures, 1);
   assert.equal(failed.cronAgeSeconds, null);
   assert.doesNotMatch(JSON.stringify(failed), /private-|Model unavailable/);
 
+  await api("/tick", {}, 502);
   failing = false;
   assert.deepEqual(await api("/tick", {}), { indexed: 1 });
-  assert.equal((await api("/ops")).tickFailure, null);
+  const recovered = await api("/ops");
+  assert.equal(recovered.tickFailure, null);
+  assert.equal(recovered.indexingFailures, 2);
   const { hits, semantic } = await api("/search", { q: "unmatched" });
   assert.equal(semantic, "active");
   assert.equal(hits[0].source_key, "private-key");
@@ -170,6 +183,7 @@ for (const stale of ["success", "failure"]) {
         const latest = await api("/ops");
         recent(latest.tickAgeSeconds, start);
         assert.equal(latest.tickFailure, success ? "indexing" : null);
+        assert.equal(latest.indexingFailures, success ? 1 : 0);
         // Make an accidental timestamp refresh visible within the same second.
         await db
           .prepare("UPDATE tick_health SET finished_at=unixepoch()-600")
@@ -180,6 +194,7 @@ for (const stale of ["success", "failure"]) {
       }
       const status = await api("/ops");
       assert.equal(status.tickFailure, success ? "indexing" : null);
+      assert.equal(status.indexingFailures, 1);
       assert.ok(status.tickAgeSeconds >= 600);
       recent(status.cronAgeSeconds, start);
     },

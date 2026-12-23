@@ -7,6 +7,9 @@ const noTicks = {
   tickAgeSeconds: null,
   cronAgeSeconds: null,
   tickFailure: null,
+  reminderFailures: 0,
+  whatsappFailures: 0,
+  indexingFailures: 0,
 };
 
 test("only the owner can read aggregate Worker status", async (t) => {

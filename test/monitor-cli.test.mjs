@@ -11,6 +11,9 @@ const healthy = {
   tickAgeSeconds: 0,
   cronAgeSeconds: null,
   tickFailure: null,
+  reminderFailures: 2,
+  whatsappFailures: 3,
+  indexingFailures: 5,
 };
 
 // Loaded in the CLI process. Check the request outside fetch so the monitor's
@@ -68,6 +71,7 @@ function monitor(response, errors = [], metrics, args = ["--once"]) {
   assert.equal(report.state, errors.length ? "alert" : "ok");
   assert.deepEqual(report.errors, errors);
   assert.deepEqual(report.metrics, metrics);
+  assert.equal(report.failuresSinceLastCheck, undefined);
 }
 
 test("monitor --once reads owner-only counters and prints one compact report", () => {
@@ -131,6 +135,12 @@ test("monitor rejects malformed or missing tick metrics without leaking details"
     { cronAgeSeconds: undefined },
     { tickAgeSeconds: -1 },
     { cronAgeSeconds: 0.5 },
+    { reminderFailures: undefined },
+    { whatsappFailures: undefined },
+    { indexingFailures: undefined },
+    { reminderFailures: -1 },
+    { whatsappFailures: 0.5 },
+    { indexingFailures: "private-body" },
   ]) {
     monitor({ body: JSON.stringify({ ...healthy, ...invalid }) }, ["invalid"]);
   }
