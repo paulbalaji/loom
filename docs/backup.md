@@ -32,7 +32,7 @@ npm run dev
 
 The command authenticates the archive before writing data. It applies local migrations in a temporary directory, imports the records, checks original digests and citation targets, then moves the verified state into place. An interrupted restore can leave readable files under `.wrangler/restore-*`. Inspect and remove only that interrupted restore's directory before retrying.
 
-From another terminal, search for a known passage and use `npm run loom -- source <source_id>` to compare the original. Check `npm run loom -- inbox`. A restored reminder may reappear. Unsent replies require manual reconciliation because a message might have been sent after the backup. New local credentials come from setup. Reconfigure optional integrations separately.
+From another terminal, search for a known passage and use `npm run loom -- source <source_id>` to compare the original. Check `npm run loom -- inbox`. A restored reminder may reappear. A reply may have been sent after the backup. Restore resets send timestamps and review acknowledgements. [Reconcile every uncertain reply](monitor.md#acknowledge-an-uncertain-reply) using its new inbox ID. New local credentials come from setup. Reconfigure optional integrations separately.
 
 ## Sync after restore
 

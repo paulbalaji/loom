@@ -48,7 +48,10 @@ export function monitor() {
   return async () => {
     const start = performance.now();
     const report = await probe();
-    const key = report.errors.join(",");
+    const { errors, metrics } = report;
+    const key = errors.length
+      ? [errors.join(","), metrics?.uncertain, metrics?.exhausted].join("/")
+      : "";
     if (key === previous) return;
     const state = key ? "alert" : previous ? "cleared" : "ok";
     previous = key;

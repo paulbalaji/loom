@@ -31,6 +31,11 @@ test("monitor suppresses repeats and clears only on a valid healthy sample", asy
   assert.equal(await poll(), undefined);
   data = { ...healthy, exhausted: 1, uncertain: 1 };
   assert.deepEqual((await poll()).errors, ["exhausted", "uncertain"]);
+  data.uncertain++;
+  assert.equal((await poll()).metrics.uncertain, 2);
+  data.exhausted++;
+  assert.equal((await poll()).metrics.exhausted, 2);
+  assert.equal(await poll(), undefined);
   data.exhausted = 3;
   const invalid = await poll();
   assert.equal(invalid.state, "alert");

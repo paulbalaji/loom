@@ -82,6 +82,21 @@ test("Worker status measures all configurations without processing private data"
   assert.equal(outbound, 0);
 });
 
+async function acknowledgeOnce(api, db, id, state) {
+  assert.deepEqual(await api("/ack-reply", { id }), { acknowledged: true });
+  assert.deepEqual(await api("/ack-reply", { id }), { acknowledged: false });
+  assert.equal(
+    await db
+      .prepare(
+        "SELECT state FROM replies WHERE approval_id=? AND acknowledged_at IS NOT NULL",
+      )
+      .bind(id)
+      .first("state"),
+    state,
+  );
+  await api("/approve", { id }, 409);
+}
+
 test("an interrupted approval alerts after a minute without resending", async (t) => {
   let sends = 0;
   const { mf, db, api } = await createTestWorker({
@@ -94,6 +109,8 @@ test("an interrupted approval alerts after a minute without resending", async (t
   t.after(() => mf.dispose());
   assert.equal(await deliver(mf, "interrupted"), 200);
   const [{ id }] = await waitForReplies(api);
+  const ack = () => api("/ack-reply", { id });
+  assert.deepEqual(await ack(), { acknowledged: false });
   await db
     .prepare(
       "CREATE TRIGGER interrupt BEFORE UPDATE ON replies WHEN old.state='sending' BEGIN SELECT raise(ABORT,'test'); END",
@@ -103,10 +120,51 @@ test("an interrupted approval alerts after a minute without resending", async (t
   assert.equal(sends, 1);
   assert.equal((await api("/ops")).uncertain, 0);
   await db.prepare("DROP TRIGGER interrupt").run();
+  assert.deepEqual(await ack(), { acknowledged: false });
   await db.prepare("UPDATE replies SET sending_at=unixepoch()-60").run();
   assert.equal((await api("/ops")).uncertain, 1);
   await api("/tick", {});
   await api("/approve", { id }, 409);
   assert.equal((await api("/ops")).uncertain, 1);
+  await api("/ack-reply", { id }, 401, reader);
+  await acknowledgeOnce(api, db, id, "sending");
+  assert.equal((await api("/ops")).uncertain, 0);
+  assert.deepEqual((await api("/inbox")).replies, []);
+  assert.equal(sends, 1);
+});
+
+test("acknowledging unknown and legacy sends preserves their delivery state", async (t) => {
+  let sends = 0;
+  const { mf, db, api } = await createTestWorker({
+    bindings: wa,
+    outboundService: () => {
+      sends++;
+      return new Response(null, { status: 503 });
+    },
+  });
+  t.after(() => mf.dispose());
+  assert.equal(await deliver(mf, ["ambiguous", "legacy"]), 200);
+  const [first, second] = await waitForReplies(api, 2);
+  assert.deepEqual(await api("/approve", { id: first.id }), {
+    state: "unknown",
+  });
+  await db
+    .prepare("UPDATE replies SET state='sending' WHERE approval_id=?")
+    .bind(second.id)
+    .run();
+  assert.deepEqual(await api("/ack-reply", { id: "0".repeat(64) }), {
+    acknowledged: false,
+  });
+  assert.equal((await api("/ops")).uncertain, 2);
+
+  await acknowledgeOnce(api, db, first.id, "unknown");
+  assert.equal((await api("/ops")).uncertain, 1);
+  assert.deepEqual(
+    (await api("/inbox")).replies.map((reply) => reply.id),
+    [second.id],
+  );
+  await acknowledgeOnce(api, db, second.id, "sending");
+  assert.deepEqual((await api("/inbox")).replies, []);
+  assert.equal((await api("/ops")).uncertain, 0);
   assert.equal(sends, 1);
 });

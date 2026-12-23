@@ -15,6 +15,7 @@ import {
   type Env,
 } from "./types";
 import {
+  acknowledgeReply,
   approve,
   queuedWhatsApp,
   retryWhatsApp,
@@ -90,7 +91,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
           "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
         ),
         env.DB.prepare(
-          "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
+          "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE acknowledged_at IS NULL AND (state IN ('unknown','sending') OR (state='pending' AND expires>?))",
         ).bind(now()),
         env.DB.prepare(queuedWhatsApp),
       ]);
@@ -179,10 +180,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
         .run();
       return json({ acknowledged: change.meta.changes === 1 });
     }
+    case "/ack-reply":
     case "/approve": {
       const { id } = z
         .strictObject({ id: z.string().regex(/^[0-9a-f]{64}$/) })
         .parse(data);
+      if (path === "/ack-reply") return json(await acknowledgeReply(env, id));
       return json(await approve(env, id));
     }
     case "/tick":

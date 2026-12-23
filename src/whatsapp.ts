@@ -37,6 +37,8 @@ const due = `account=? AND ${eligible}`;
 
 // The fifth attempt can still succeed while its lease is live.
 const exhausted = `attempts>=${maxAttempts} AND (owner IS NULL OR available<=unixepoch())`;
+const uncertain = `acknowledged_at IS NULL AND (state='unknown'
+  OR (state='sending' AND (sending_at IS NULL OR sending_at<=unixepoch()-60)))`;
 
 // Monitor every configuration, including jobs stranded by account changes.
 export const whatsAppOps = `
@@ -45,9 +47,17 @@ export const whatsAppOps = `
     count(*) FILTER (WHERE expires>unixepoch() AND ${exhausted}) AS exhausted,
     coalesce(max(unixepoch()-available) FILTER (WHERE ${eligible}), 0) AS oldestDueSeconds,
     coalesce(max(unixepoch()-expires) FILTER (WHERE expires<=unixepoch()), 0) AS oldestExpiredSeconds,
-    (SELECT count(*) FROM replies WHERE state='unknown'
-      OR (state='sending' AND (sending_at IS NULL OR sending_at<=unixepoch()-60))) AS uncertain
+    (SELECT count(*) FROM replies WHERE ${uncertain}) AS uncertain
   FROM whatsapp_jobs`;
+
+export async function acknowledgeReply(env: Env, id: string) {
+  const change = await env.DB.prepare(
+    `UPDATE replies SET acknowledged_at=unixepoch() WHERE approval_id=? AND ${uncertain}`,
+  )
+    .bind(id)
+    .run();
+  return { acknowledged: change.meta.changes === 1 };
+}
 
 // Count the entire queue before limiting the owner preview to its first 100 jobs.
 export const queuedWhatsApp = `
@@ -295,7 +305,7 @@ export async function approve(env: Env, id: string) {
     /* Persist uncertainty for manual reconciliation. */
   }
   await env.DB.prepare(
-    "UPDATE replies SET state=?,sending_at=NULL WHERE approval_id=? AND state='sending'",
+    "UPDATE replies SET state=?,sending_at=NULL,acknowledged_at=NULL WHERE approval_id=? AND state='sending'",
   )
     .bind(state, id)
     .run();

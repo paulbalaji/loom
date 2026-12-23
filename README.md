@@ -130,6 +130,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /tick | `{}` |
 | GET /inbox | Outstanding reminders, reply drafts and queued WhatsApp jobs |
 | GET /ops | Owner-only [queue delays and uncertain send counts](docs/monitor.md) |
+| POST /ack-reply | `{id}` after [manual reconciliation](docs/monitor.md#acknowledge-an-uncertain-reply) of an uncertain send |
 | POST /ack, POST /approve | `{id}` for a reminder or draft respectively |
 
 For MCP, configure a trusted stdio client with command `node` and argument `/absolute/path/to/loom/scripts/mcp.mjs`. The Worker must be running. The server exposes only `search_memory`. The client may forward results to its own model provider. For isolation, pass only the read token via the environment and run the adapter without filesystem access to owner credentials or the database.
