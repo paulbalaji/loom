@@ -60,11 +60,19 @@ To preview deleting all revisions of the example note and its dependent answers,
 
 ## Chat and semantic search
 
-The default `extract` provider works offline. Owner messages become searchable across threads. Answers are stored separately with their supporting passage references. Threads select recent conversation history and share the same memory. Review generated answers against the citations.
+The default `extract` provider works offline. Owner messages become searchable across threads. Threads select recent conversation history and share the same memory. Chat returns a `status`, a human-readable `answer` and a list of `citations`.
+
+| Status | Meaning |
+| --- | --- |
+| `excerpts` | Related source passages from offline search. They may leave the question unanswered. |
+| `answered` | A model proposed an answer with exact quotes and accepted it in a separate support check. Check the quoted text yourself. The same model can make the same mistake twice. |
+| `insufficient` | No evidence was found, the model declined, or validation failed. Raw results remain available through `search`. |
+
+With a model selected, Loom makes up to two generation requests. It checks each quote against the referenced passage before asking the same model to review the answer without conversation history. No chat model runs when retrieval is empty. Transport errors still surface as errors.
 
 - For local generation, set `OLLAMA_CHAT_MODEL` in `.dev.vars` to an installed local [Ollama model](https://docs.ollama.com/api/chat). Restart the Worker and run `npm run loom -- ask 'Where is the telescope?' '{"provider":"ollama","thread":"trip"}'`.
 - For semantic search, set `OLLAMA_EMBED_MODEL` to a local [embedding model](https://docs.ollama.com/api/embed). The local runtime uses port 11434 on loopback. Run `npm run loom -- tick` until it reports zero indexed. Enabling this processes all current passages and text queries. Search falls back to full text if embeddings fail.
-- To use [Anthropic](https://platform.claude.com/docs/en/api/messages/create), set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` and select `"provider":"anthropic"` per request. This sends the question, up to five retrieved passages and up to four previous turns in that thread to Anthropic. Leave it disabled for local-only use.
+- To use [Anthropic](https://platform.claude.com/docs/en/api/messages/create), set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` and select `"provider":"anthropic"` per request. This sends the question, up to five retrieved passages and up to four previous turns in that thread to Anthropic. The second request includes the question, evidence, proposed answer and selected quotes. Leave it disabled for local-only use.
 
 ## Reminders and actions
 

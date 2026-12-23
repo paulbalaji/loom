@@ -136,6 +136,12 @@ test("forget follows model history even after the initial turn leaves the contex
   t.after(() => mf.dispose());
   await api("/sources", { ...source, raw: "Cobalt" });
   const initial = await api("/chat", { message: "Cobalt" });
+  // Each follow-up has unrelated evidence so its only link to Cobalt is history.
+  await api("/sources", {
+    kind: "note",
+    key: "other",
+    raw: "Question0 Question1 Question2 Question3 Question4 Question5",
+  });
   const unrelated = await api("/chat", {
     message: "Separate",
     thread: "elsewhere",

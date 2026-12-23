@@ -7,10 +7,16 @@ export async function converse(
   chat: Chat,
   incoming?: { id: string; recipient: string; at: string },
 ) {
+  if (
+    (chat.provider === "ollama" && !env.OLLAMA_CHAT_MODEL) ||
+    (chat.provider === "anthropic" &&
+      !(env.ANTHROPIC_MODEL && env.ANTHROPIC_API_KEY))
+  )
+    throw new Failure(409, "Requested provider is disabled");
   const thread = incoming ? "wa:" + incoming.recipient : "api:" + chat.thread;
   const context = await search(env, { q: chat.message, limit: 5 });
   const history =
-    chat.provider === "extract"
+    chat.provider === "extract" || context.hits.length === 0
       ? []
       : (
           await env.DB.prepare(
@@ -19,9 +25,9 @@ export async function converse(
             .bind(thread)
             .all<{ source_id: string; question: string; answer: string }>()
         ).results.reverse();
-  let body: string;
+  let response;
   try {
-    body = await answer(
+    response = await answer(
       env,
       chat,
       context.hits,
@@ -39,6 +45,8 @@ export async function converse(
     at: incoming?.at,
     entities: [],
   });
+  const body = response.answer;
+  // Keep every input for erasure, even if the answer cites only a subset.
   const citations = context.hits.map(({ source_id, ordinal }) => ({
     source_id,
     ordinal,
@@ -70,9 +78,8 @@ export async function converse(
   await env.DB.batch(statements);
   return {
     id,
-    answer: body,
+    ...response,
     provider: chat.provider,
-    citations,
     semantic: context.semantic,
   };
 }

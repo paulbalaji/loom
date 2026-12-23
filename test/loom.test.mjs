@@ -20,14 +20,30 @@ before(async () => {
             /bicycle|cycling/i.test(text) ? [1, 0] : [0, 1],
           ),
         });
-      if (req.url.endsWith("/chat"))
-        return Response.json({
-          message: { content: "Ollama synthetic response" },
-        });
-      if (req.url.includes("anthropic"))
-        return Response.json({
-          content: [{ type: "text", text: "Claude synthetic response" }],
-        });
+      if (req.url.endsWith("/chat") || req.url.includes("anthropic")) {
+        const prompt = JSON.parse(body.messages.at(-1).content);
+        const ollama = req.url.endsWith("/chat");
+        const content = JSON.stringify(
+          prompt.support
+            ? { supported: true }
+            : {
+                answer: "Bring head protection.",
+                support: [
+                  {
+                    number: prompt.evidence.find((h) =>
+                      h.body.includes("Pack a bicycle"),
+                    ).number,
+                    quote: "Pack a bicycle helmet.",
+                  },
+                ],
+              },
+        );
+        return Response.json(
+          ollama
+            ? { message: { content } }
+            : { content: [{ type: "text", text: content }] },
+        );
+      }
       if (req.url.includes("graph.facebook"))
         return Response.json({ messages: [{ id: "test" }] });
       return new Response("unexpected", { status: 400 });
@@ -198,21 +214,23 @@ test("semantic matches with no keywords, offline fallback and provider changes",
     provider: "ollama",
     thread: "travel",
   });
-  assert.match(first.answer, /Ollama/);
+  assert.equal(first.status, "answered");
+  assert.equal(first.citations[0].quote, "Pack a bicycle helmet.");
   assert.ok(!requests.some((r) => r.url.includes("anthropic")));
   const second = await api("/chat", {
-    message: "And tomorrow?",
+    message: "Which bicycle helmet?",
     provider: "anthropic",
     thread: "travel",
   });
-  assert.match(second.answer, /Claude/);
-  const context = JSON.parse(requests.at(-1).body.messages[0].content);
+  assert.equal(second.status, "answered");
+  assert.equal(second.provider, "anthropic");
+  const context = JSON.parse(requests.at(-2).body.messages[0].content);
   assert.equal(context.history[0].answer, first.answer);
   assert.equal(
     (
       await db
         .prepare(
-          "SELECT count(*) n FROM fulltext WHERE fulltext MATCH 'synthetic'",
+          "SELECT count(*) n FROM fulltext WHERE fulltext MATCH '\"Bring head protection\"'",
         )
         .first()
     ).n,

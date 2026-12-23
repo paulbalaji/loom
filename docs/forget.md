@@ -16,7 +16,7 @@ HTTP clients use owner-authenticated `POST /forget` with `{"kind":"note","key":"
 
 ## What gets removed
 
-Loom removes every recorded version of this kind and key, all revisions of its claims, its passages, embeddings, full-text results and R2 originals. This includes superseded versions used for historical search. Deleting a chat source also removes its conversation turn. Any turn directly citing a deleted version loses its answer and associated reply record, even if it also cited another source.
+Loom removes every recorded version of this kind and key, all revisions of its claims, its passages, embeddings, full-text results and R2 originals. This includes superseded versions used for historical search. Deleting a chat source also removes its conversation turn. Any turn that received a deleted version as context loses its answer and associated reply record, even if it also cited another source.
 
 For new model calls, Loom records which earlier turns it supplied as context. Deletion follows those links recursively, including turns that may have ignored the context. The preview includes them in its counts. Extractive responses use direct evidence alone. Older turns from before migration 0003 have no recorded history links.
 
