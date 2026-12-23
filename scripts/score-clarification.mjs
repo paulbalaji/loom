@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { cases } from "../test/clarification-fixture.mjs";
 import { holdout } from "../test/clarification-holdout.mjs";
 import { evaluate } from "./bench-clarification.mjs";
+import { needsConfirmation } from "./native-reference.mjs";
 
 function validate(item, result) {
   if (result.choices) {
     assert.deepEqual(Object.keys(result), ["choices"]);
-    assert.ok(Array.isArray(result.choices) && result.choices.length !== 1);
+    assert.ok(Array.isArray(result.choices));
     for (const span of result.choices)
       assert.ok(span && item.prior.includes(span));
     return;
@@ -37,8 +38,8 @@ export function summarize(rows) {
   const summary = {};
   for (const [name, items] of Object.entries({ development: cases, holdout })) {
     const counts = {
-      clear: { single: {}, multiple: {} },
-      ambiguous: { single: {}, multiple: {} },
+      clear: { single: {}, multiple: {}, guarded: {} },
+      ambiguous: { single: {}, multiple: {}, guarded: {} },
       selected: {},
     };
     const add = (group, outcome) => {
@@ -52,8 +53,18 @@ export function summarize(rows) {
         const row = pending.get(key);
         assert.ok(row, "Missing trial " + key);
         pending.delete(key);
-        for (const variant of ["single", "multiple"]) {
-          const result = row[variant];
+        // Replay the conservative confirmation rule on the recorded list
+        // experiment. Never credit a paused answer as a completed reply.
+        const { subject } = row.multiple;
+        const guarded =
+          subject && needsConfirmation(item.prior, subject)
+            ? { choices: [subject] }
+            : row.multiple;
+        for (const [variant, result] of Object.entries({
+          single: row.single,
+          multiple: row.multiple,
+          guarded,
+        })) {
           validate(item, result);
           const outcome = evaluate(item, result);
           add(group[variant], outcome);

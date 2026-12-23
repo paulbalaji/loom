@@ -3,7 +3,11 @@ import { z } from "zod";
 import { answer } from "../src/models.ts";
 import { chatInput } from "../src/types.ts";
 import { queryEmbedding } from "./native-embeddings.mjs";
-import { resolveCandidates, validSubject } from "./native-reference.mjs";
+import {
+  needsConfirmation,
+  resolveCandidates,
+  validSubject,
+} from "./native-reference.mjs";
 
 const localModel = z
   .string()
@@ -98,32 +102,33 @@ async function question(api, message, options, thread) {
   const prior = thread ? await api("/threads/history", { thread }) : null;
   let subject;
   if (followUp === true) {
+    const previous = prior.turns.at(-1)?.question;
     let choices;
     try {
-      choices = await resolveCandidates(
-        chatModel,
-        prior.turns.at(-1)?.question,
-        q,
-      );
+      choices = await resolveCandidates(chatModel, previous, q);
     } catch {
       throw new Error("Local chat model unavailable");
     }
-    // No append will check the head before displaying these prior spans.
-    if (choices.length > 1) {
-      const current = await api("/threads/history", { thread });
-      if (current.head !== prior.head)
-        throw new Error("The conversation changed. Ask again.");
-    }
-    if (choices.length !== 1)
+    if (choices.length !== 1 || needsConfirmation(previous, choices[0])) {
+      // No append will check the head before displaying these prior spans.
+      if (choices.length) {
+        const current = await api("/threads/history", { thread });
+        if (current.head !== prior.head)
+          throw new Error("The conversation changed. Ask again.");
+      }
       return {
         status: "clarification",
         thread,
         head: prior.head,
-        question: choices.length
-          ? "Which subject do you mean?"
-          : "Could you repeat the question with the subject named, without followUp?",
+        question:
+          choices.length === 0
+            ? "Could you repeat the question with the subject named, without followUp?"
+            : choices.length === 1
+              ? "Is this the subject you mean?"
+              : "Which subject do you mean?",
         choices,
       };
+    }
     subject = choices[0];
   } else if (followUp) {
     if (followUp.head !== prior.head)

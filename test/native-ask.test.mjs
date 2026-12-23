@@ -329,6 +329,26 @@ test("ambiguous references pause until an explicit choice, then skip the resolve
   assert.equal(writes[0].question, followUp);
 });
 
+test("a lone suggestion pauses when the model overlooks a second name", async (t) => {
+  const turns = [
+    { id: 4, question: "Did Ruby meet Ewa at the summit?", answer: "Yes." },
+  ];
+  const { command, events, replies, writes } = threadFixture(t, turns);
+  replies.push({ subjects: ["Ruby"] });
+  const result = await command(
+    "chat",
+    "gear",
+    "Which language does she speak?",
+    followOptions,
+  );
+  assert.equal(result.status, "clarification");
+  assert.equal(result.head, 4);
+  assert.deepEqual(result.choices, ["Ruby"]);
+  assert.match(result.question, /is this/i);
+  assert.deepEqual(events, ["/threads/history", "chat", "/threads/history"]);
+  assert.deepEqual(writes, []);
+});
+
 test("forgetting a thread during resolution suppresses its choices", async (t) => {
   const { replies, events } = fixture(t);
   replies.push({ subjects: ["Ruby", "Ewa"] });

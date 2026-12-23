@@ -118,7 +118,7 @@ test("a choice survives restart but cannot cross threads, intervening turns or e
     const input = JSON.parse(JSON.parse(init.body).messages.at(-1).content);
     requests.push(input);
     const reply = input.previous
-      ? { subjects: ["Ruby", "Ewa"] }
+      ? { subjects: ["Ruby"] }
       : input.support
         ? { supported: true }
         : {
@@ -142,13 +142,14 @@ test("a choice survives restart but cannot cross threads, intervening turns or e
     ]);
   const before = await history(api);
   const prompt = await chat(thread, true);
-  assert.deepEqual(prompt.choices, ["Ruby", "Ewa"]);
+  assert.deepEqual(prompt.choices, ["Ruby"]);
   assert.equal(prompt.head, head);
   assert.deepEqual(await history(api), before);
   assert.deepEqual(await search(api, "clarification subject mean"), []);
   await service.crash();
   api = await service.start();
-  const choice = { head: prompt.head, subject: prompt.choices[1] };
+  // The owner can supply a valid span the model missed.
+  const choice = { head: prompt.head, subject: "Ewa" };
   await assert.rejects(chat("other", choice), /conversation changed/);
   const result = await chat(thread, choice);
   assert.equal(result.status, "answered");

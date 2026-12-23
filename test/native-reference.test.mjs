@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  needsConfirmation,
   resolveCandidates,
   resolveSubject,
   validSubject,
@@ -148,6 +149,22 @@ test("a malformed alternative invalidates the entire response", async (t) => {
   }
   replies.push(new Response(null, { status: 503 }));
   await assert.rejects(run(), /Model unavailable/);
+});
+
+test("remaining names and alternatives pause a single suggestion", () => {
+  for (const [prior, subject] of [
+    ["Did Ruby meet Ewa?", "Ruby"],
+    ["Did Ruby meet Ewa?", "Ewa"],
+    ["Éva met Lea?", "Lea"],
+    ["Did you mean the hat or the coat?", "the coat"],
+    ["How about Aster Pier versus the ferry?", "Aster Pier"],
+  ])
+    assert.ok(needsConfirmation(prior, subject));
+  assert.equal(
+    needsConfirmation("Where is the Cedar ferry?", "the Cedar ferry"),
+    false,
+  );
+  assert.equal(needsConfirmation("Did I pack the hat?", "the hat"), false);
 });
 
 test("reject repeated phrases and more than six alternatives", async (t) => {

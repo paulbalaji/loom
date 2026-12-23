@@ -61,6 +61,22 @@ export function validSubject(priorQuestion, question, subject) {
   ).test(priorQuestion);
 }
 
+// A model can return just Ruby for "Did Ruby meet Ewa?". Pause when
+// another possible name or an explicit alternative remains. This is a
+// conservative English cue, not a test for whether a span is a person.
+export function needsConfirmation(previous, subject) {
+  const rest = previous
+    .replace(subject, " ")
+    .replace(
+      /^(?:who|what|when|where|why|which|whose|how|is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i,
+      "",
+    );
+  return (
+    /\b(?:or|versus|vs)\b/i.test(rest) ||
+    /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]+/u.test(rest)
+  );
+}
+
 export async function resolveCandidates(model, priorQuestion, question) {
   if (
     !model ||

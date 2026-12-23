@@ -21,6 +21,7 @@ export function evaluate(
 ) {
   if (result.choices) {
     if (!result.choices.length) return "abstained";
+    if (result.choices.length === 1) return "confirm";
     if (expected) return "unnecessary";
     return result.choices.length === 2 &&
       item.candidates.every((c) => result.choices.some((s) => matches(s, c)))
