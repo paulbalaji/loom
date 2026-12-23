@@ -3,7 +3,7 @@
 From the repository root, run `npm ci` and then the focused suite.
 
 ```sh
-node --test test/retrieval.test.mjs
+node --test test/retrieval.test.mjs test/scale.test.mjs
 ```
 
 The default run uses disposable Miniflare storage, synthetic notes and the real Worker search route. It needs no API keys, network access or local archive.
@@ -35,3 +35,19 @@ For each of the nine answerable questions, divide distinct relevant source IDs i
 Each timing covers one sequential pass. The reported p50 includes all 11 local HTTP requests, one per question, measured individually through Miniflare. Initial indexing time covers the first 12 passages in one tick, including any model startup, and excludes the correction. Record model version, host and runtime before comparing runs. These small fixtures exercise correctness and cannot establish production throughput or Vectorize costs.
 
 Separate deterministic tests use fixed vectors to check numerical ranking and a 17-passage model change across two batches. They check that keyword search remains available and a query cannot use embeddings from the previous model. Those vectors do not contribute to reported recall.
+
+## Older passages
+
+The scale test places the strongest semantic match before 639 newer, weaker matches. All 640 passages clear the cosine threshold. None contains the query term. The test checks the global winner, newest-first ordering on ties, an entity filter and the effect of superseding the winner on current and historical search.
+
+Search scans matching D1 rows for the selected model in descending passage ID order, 128 vectors per request. It carries the 50 best IDs and scores between pages and checks visibility again when fetching their text. Each query still reads every eligible vector. The scan spans multiple D1 requests without a shared snapshot, so an import during search may appear only on the next query. If a page fails, keyword search remains available and `semantic` reports `unavailable`.
+
+A local comparison used the scale fixture with 768-dimensional vectors. The query and winning vector used `sin(i)` and each distractor used `sin(i) + cos(i)` for coordinates 0 through 767. The two implementations shared the same 640 indexed passages in Miniflare. The old limit excluded the winning passage.
+
+| Metric | Before (fccea45) | Paged |
+| --- | ---: | ---: |
+| Expected passage at rank 1 (queries out of 20) | 0 | 20 |
+| Median search latency (ms/query) | 14.25 | 16.93 |
+| p95 search latency (ms/query) | 16.18 | 18.31 |
+
+The run used an Apple M5 Pro, Node 26.13.1, Miniflare 5.20261217.1 and workerd 1.20261217.1. Four sequential blocks ran in before, paged, paged, before order. Each block discarded three warmups and timed ten local `POST /search` calls with `limit=3` and an intercepted embedding response. The timings include D1 reads and JSON decoding. They exclude real model inference and cloud latency. Larger archives may need a separate vector index to bound query time.

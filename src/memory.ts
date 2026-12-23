@@ -116,6 +116,55 @@ function cosine(a: number[], b: number[]) {
   return dot / Math.sqrt(left * right) || 0;
 }
 
+async function semanticMatches(
+  db: D1Database,
+  model: string,
+  query: string,
+  where: string,
+  values: string[],
+) {
+  const [vector] = await embed(model, [query]);
+  const pageSize = 128;
+  const page = db.prepare(
+    "SELECT p.id,p.embedding" +
+      join +
+      where +
+      " AND p.model=? AND p.id<? ORDER BY p.id DESC LIMIT ?",
+  );
+  let before = Number.MAX_SAFE_INTEGER;
+  const best: { id: number; score: number }[] = [];
+  for (;;) {
+    const { results } = await page
+      .bind(...values, model, before, pageSize)
+      .all<{ id: number; embedding: string }>();
+    if (!results.length && before === Number.MAX_SAFE_INTEGER) return;
+    for (const row of results) {
+      const score = cosine(vector!, JSON.parse(row.embedding));
+      if (score >= 0.5) best.push({ id: row.id, score });
+    }
+    // Stable sorting keeps the newest ID first on ties, even across pages.
+    best.sort((a, b) => b.score - a.score);
+    if (best.length > 50) best.length = 50;
+    if (results.length < pageSize) break;
+    before = results.at(-1)!.id;
+  }
+  if (!best.length) return [];
+  // Recheck visibility when fetching the text of the winning passages.
+  const ids = best.map(({ id }) => id);
+  const hits = await db
+    .prepare(
+      "SELECT " +
+        fields +
+        join +
+        "JOIN json_each(?) pick ON pick.value=p.id" +
+        where +
+        " AND p.model=? ORDER BY pick.key",
+    )
+    .bind(JSON.stringify(ids), ...values, model)
+    .all<Passage>();
+  return hits.results;
+}
+
 export async function search(env: Env, filters: Search) {
   const { q, asOf, kind, entity, from, until, limit } = filters;
   const clauses: string[] = [],
@@ -166,9 +215,6 @@ export async function search(env: Env, filters: Search) {
       ? " AND fulltext MATCH ? ORDER BY bm25(fulltext,3,1,2),p.starts DESC,p.id DESC"
       : " ORDER BY p.starts DESC,p.id DESC") +
     " LIMIT 50";
-  const lexical = await env.DB.prepare(sql)
-    .bind(...values, ...(expression ? [expression] : []))
-    .all<Passage>();
   const ranked = new Map<number, { hit: Passage; score: number }>();
   function add(hit: Passage, index: number) {
     // Repeated questions should not crowd out primary sources.
@@ -176,36 +222,22 @@ export async function search(env: Env, filters: Search) {
     const score = (ranked.get(hit.id)?.score ?? 0) + weight / (10 + index);
     ranked.set(hit.id, { hit, score });
   }
-  lexical.results.forEach(add);
   let semantic = "off";
+  let matches: Passage[] | undefined;
   const model = env.OLLAMA_EMBED_MODEL;
   if (model && q) {
     try {
-      const [vector] = await embed(model, [q]);
-      const candidates = await env.DB.prepare(
-        "SELECT " +
-          fields +
-          ",p.embedding" +
-          join +
-          where +
-          " AND p.model=? ORDER BY p.id DESC LIMIT 500",
-      )
-        .bind(...values, model)
-        .all<Passage & { embedding: string }>();
-      candidates.results
-        .map(({ embedding, ...hit }) => ({
-          hit,
-          score: cosine(vector!, JSON.parse(embedding)),
-        }))
-        .filter((r) => r.score >= 0.5)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 50)
-        .forEach((r, i) => add(r.hit, i));
-      semantic = candidates.results.length ? "active" : "unindexed";
+      matches = await semanticMatches(env.DB, model, q, where, values);
+      semantic = matches ? "active" : "unindexed";
     } catch {
       semantic = "unavailable";
     }
   }
+  const lexical = await env.DB.prepare(sql)
+    .bind(...values, ...(expression ? [expression] : []))
+    .all<Passage>();
+  lexical.results.forEach(add);
+  matches?.forEach(add);
   const hits = [...ranked.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
