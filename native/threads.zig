@@ -71,6 +71,7 @@ const Turn = struct {
     thread: Text,
     head: u64,
     question: Text,
+    subject: ?Text = null,
     answer: Text,
     status: Text,
     model: ?Text,
@@ -81,6 +82,29 @@ const Turn = struct {
 
 fn validText(value: Text, max: usize) bool {
     return value.len <= max and std.mem.trim(u8, value, " \t\n\r").len > 0 and std.mem.findScalar(u8, value, 0) == null;
+}
+
+// Replay only a literal span of the last user question under the checked
+// head. Previous answers and older turns cannot supply a subject.
+fn searchQuestion(db: *Archive, alloc: Allocator, turn: Turn) !Text {
+    const subject = turn.subject orelse return turn.question;
+    if (turn.model == null or subject.len == 0 or subject.len > 128) return error.InvalidInput;
+    const view = std.unicode.Utf8View.init(subject) catch return error.InvalidInput;
+    var it = view.iterator();
+    var leading = true;
+    while (it.nextCodepoint()) |cp| switch (cp) {
+        0...31, 127...159 => return error.InvalidInput,
+        // Reject whitespace at either edge, matching JavaScript trim().
+        ' ', 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff => {
+            if (leading or it.i == subject.len) return error.InvalidInput;
+        },
+        else => leading = false,
+    };
+    const previous = try db.query(alloc, "SELECT question FROM turns WHERE thread=? ORDER BY id DESC LIMIT 1", &.{turn.thread}) orelse return error.InvalidInput;
+    if (std.mem.find(u8, previous, subject) == null) return error.InvalidInput;
+    const q = try alloc.print("{s} (referring to {s})", .{ turn.question, subject });
+    if (q.len > 4000) return error.InvalidInput;
+    return q;
 }
 
 fn checkEvidence(turn: Turn, hits: []const Hit) !void {
@@ -121,7 +145,8 @@ pub fn append(db: *Archive, alloc: Allocator, body: Text) !Text {
     try checkHead(db, alloc, turn.thread, turn.head);
     // Repeat the same ranked search under the write lock. Passage IDs are
     // immutable and never reused, including for byte-identical reimports.
-    const result = try @import("api.zig").search(db, alloc, .{ .q = turn.question, .limit = 5, .embedding = turn.embedding });
+    const q = try searchQuestion(db, alloc, turn);
+    const result = try @import("api.zig").search(db, alloc, .{ .q = q, .limit = 5, .embedding = turn.embedding });
     const current = try std.json.parseFromSliceLeaky(struct { hits: []const Hit }, alloc, result, .{ .ignore_unknown_fields = true });
     try checkEvidence(turn, current.hits);
     const id = try db.query(alloc,
