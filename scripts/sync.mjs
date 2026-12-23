@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { calendarPage } from "./calendar.mjs";
 import { client } from "./client.mjs";
-import { gmailPage } from "./gmail.mjs";
+import { gmailMessage, gmailPage } from "./gmail.mjs";
 
 const roots = {
   gmail: "https://gmail.googleapis.com/gmail/v1/users/me/",
@@ -21,10 +21,34 @@ const instant = z.iso
   .transform((v) => new Date(v).toISOString());
 
 export function options(args) {
-  const restart = args.at(-1) === "--restart";
-  const [service, ...dates] = restart ? args.slice(0, -1) : args;
-  if (service === "gmail" && !dates.length)
-    return { service, bounds: null, restart };
+  const [service, ...flags] = args;
+  if (service === "gmail") {
+    const base = {
+      service,
+      bounds: null,
+      restart: flags.includes("--restart"),
+    };
+    if (
+      flags.every((f) => f === "--restart" || f === "--defer") &&
+      new Set(flags).size === flags.length
+    )
+      return flags.includes("--defer") ? { ...base, defer: true } : base;
+    const [action, slot] = flags;
+    if (
+      flags.length === 2 &&
+      (action === "--retry" || action === "--import") &&
+      /^[1-9]\d*$/.test(slot) &&
+      Number.isSafeInteger(Number(slot))
+    )
+      return {
+        ...base,
+        defer: true,
+        retry: Number(slot),
+        ...(action === "--import" && { large: true }),
+      };
+  }
+  const restart = flags.at(-1) === "--restart";
+  const dates = restart ? flags.slice(0, -1) : flags;
   if (service === "calendar" && dates.length === 2) {
     const [from, until] = dates.map((v) => instant.parse(v));
     if (from < until) return { service, bounds: { from, until }, restart };
@@ -74,7 +98,8 @@ export function googleGet(service, path, request = fetch) {
 }
 
 export async function sync(config, get, api) {
-  const { service, bounds } = config;
+  const { defer, large, ...selection } = config;
+  const { service, bounds, retry } = selection;
   const mail = service === "gmail";
   const profile = await get(mail ? "profile" : "calendars/primary");
   const id = z
@@ -83,8 +108,8 @@ export async function sync(config, get, api) {
     .min(1)
     .parse(mail ? profile.emailAddress : profile.id);
   const account = createHash("sha256").update(id).digest("hex");
-  const binding = { ...config, account };
-  const { cursor, ticket } = await api("/sync/status", binding);
+  const binding = { ...selection, account };
+  const { cursor, ticket, key } = await api("/sync/status", binding);
   let skipped = 0;
   async function filter(keys) {
     if (!keys.length) return [];
@@ -92,14 +117,24 @@ export async function sync(config, get, api) {
     skipped = excluded.length;
     return keys.filter((_, i) => !excluded.includes(i));
   }
-  const result = mail
-    ? await gmailPage(
-        (path, params) => (path === "profile" ? profile : get(path, params)),
-        cursor,
-        filter,
-      )
-    : await calendarPage(get, cursor, bounds, filter);
-  const saved = await api("/sync/page", { ...binding, ticket, ...result });
+  let result;
+  if (retry) {
+    const change = await gmailMessage(get, key, { defer, large });
+    result = { cursor: {}, more: false, changes: [change] };
+  } else if (mail) {
+    result = await gmailPage(
+      (path, params) => (path === "profile" ? profile : get(path, params)),
+      cursor,
+      filter,
+      defer,
+    );
+  } else result = await calendarPage(get, cursor, bounds, filter);
+  const saved = await api("/sync/page", {
+    ...config,
+    account,
+    ticket,
+    ...result,
+  });
   return {
     ...saved,
     processed: saved.processed + skipped,
@@ -114,6 +149,8 @@ export function failure(error) {
     return "Access denied. Check the provider and local owner credentials.";
   if (error.status === 409)
     return "Check the bound account and window, or retry after another sync.";
+  if (error.status === 507)
+    return "Deferred queue full. Resolve queued mail and retry this page.";
   if (error.status === 429) return "Rate limited. Retry later.";
   return "Page failed. Check the local Worker, private token file, connectivity and import limits. Retry from the last checkpoint.";
 }
@@ -126,17 +163,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       config.service,
       process.env["LOOM_" + config.service.toUpperCase() + "_TOKEN_FILE"],
     );
-    const { processed, inserted, excluded, more } = await sync(
+    const { processed, inserted, excluded, deferred, more } = await sync(
       config,
       get,
       client("LOOM_TOKEN"),
     );
-    console.log(JSON.stringify({ processed, inserted, excluded, more }));
+    console.log(
+      JSON.stringify({ processed, inserted, excluded, deferred, more }),
+    );
   } catch (error) {
     console.error(
       config
         ? failure(error)
-        : "Usage: npm run sync -- gmail [--restart] | calendar FROM UNTIL [--restart]",
+        : "Usage: npm run sync -- gmail [--restart] [--defer] | gmail --retry SLOT | gmail --import SLOT | calendar FROM UNTIL [--restart]",
     );
     process.exitCode = 1;
   }

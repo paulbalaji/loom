@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -14,7 +15,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { createTestWorker } from "./worker.mjs";
 
-test("offline restore preserves memory and sync exclusions but resets sync progress", async (t) => {
+test("offline restore preserves memory, sync exclusions and deferred items but resets sync progress", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "loom-restore-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const src = join(dir, "src"),
@@ -49,8 +50,11 @@ test("offline restore preserves memory and sync exclusions but resets sync progr
         encoding: "utf8",
       },
     );
+    const output = result.stdout + result.stderr;
+    for (const value of [deferred.remote_id, deferred.source_key, excluded])
+      assert.equal(output.includes(value), false);
     assert.equal(result.status, expected, result.stderr);
-    assert.doesNotMatch(result.stdout + result.stderr, /Lochside/);
+    assert.doesNotMatch(output, /Lochside/);
     return result.stderr;
   }
   const store = await worker(src, true);
@@ -63,6 +67,15 @@ test("offline restore preserves memory and sync exclusions but resets sync progr
       from: "2026-01-01T00:00:00.000Z",
       until: "2027-01-01T00:00:00.000Z",
     },
+  };
+  const remoteId = "private-deferred-event";
+  const deferred = {
+    slot: 13,
+    source_key: `loom-sync:calendar:${calendar.account}:${createHash("sha256").update(remoteId).digest("hex")}`,
+    remote_id: remoteId,
+    reason: "oversized",
+    attempts: 3,
+    updated_at: "2026-01-20T10:00:00.000Z",
   };
   const note = {
     kind: "note",
@@ -85,6 +98,12 @@ test("offline restore preserves memory and sync exclusions but resets sync progr
       more: true,
       changes: [],
     });
+    await store.db
+      .prepare(
+        "INSERT INTO sync_deferred(slot,source_key,remote_id,reason,attempts,updated_at) VALUES (?,?,?,?,?,?)",
+      )
+      .bind(...Object.values(deferred))
+      .run();
     await store.db
       .prepare("UPDATE sources SET seen_in='scan' WHERE id=?")
       .bind(second.id)
@@ -130,9 +149,14 @@ test("offline restore preserves memory and sync exclusions but resets sync progr
   command("create", archive);
   command("create", archive, 1);
   const bytes = readFileSync(archive);
-  assert.equal(bytes.subarray(0, 5).toString(), "LOOM\x03");
-  assert.equal(bytes.includes(excluded), false);
-  assert.equal(bytes.includes("Lochside"), false);
+  assert.equal(bytes.subarray(0, 5).toString(), "LOOM\x04");
+  for (const value of [
+    deferred.remote_id,
+    deferred.source_key,
+    excluded,
+    "Lochside",
+  ])
+    assert.equal(bytes.includes(value), false);
   const wrong = join(dir, "wrong");
   command("key", wrong);
   command("restore", archive, 1, wrong);
@@ -145,6 +169,10 @@ test("offline restore preserves memory and sync exclusions but resets sync progr
   command("restore", archive, 1);
   const restored = await worker(dst, false);
   try {
+    assert.deepEqual(
+      (await restored.db.prepare("SELECT * FROM sync_deferred").all()).results,
+      [deferred],
+    );
     assert.equal(
       await restored.db
         .prepare("SELECT source_key FROM sync_exclusions")

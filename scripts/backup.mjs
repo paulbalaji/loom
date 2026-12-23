@@ -19,7 +19,8 @@ import { fileURLToPath } from "node:url";
 import { exclusiveLocal, local, LocalBusy } from "./local.mjs";
 
 const state = resolve(".wrangler/state");
-const version = Buffer.from("LOOM\x03");
+const version = Buffer.from("LOOM\x04");
+const v3 = Buffer.from("LOOM\x03");
 const v2 = Buffer.from("LOOM\x02");
 const v1 = Buffer.from("LOOM\x01");
 const exclusive = { flag: "wx", mode: 0o600 };
@@ -30,6 +31,7 @@ class BackupError extends Error {}
 const tables = {
   sync_state: "service,account,bounds",
   sync_exclusions: "source_key",
+  sync_deferred: "slot,source_key,remote_id,reason,attempts,updated_at",
   sources: "id,kind,source_key,recorded_at,superseded_at",
   passages: "id,source_id,ordinal,title,body,entities,starts,ends",
   claims:
@@ -57,7 +59,7 @@ function seal(snapshot, key) {
 
 function open(bytes, key) {
   const header = bytes.subarray(0, version.length);
-  if (!header.equals(version) && !header.equals(v2) && !header.equals(v1))
+  if (![version, v3, v2, v1].some((format) => header.equals(format)))
     throw new BackupError("Unsupported archive version.");
   const start = version.length + 12;
   const cipher = createDecipheriv(
@@ -76,10 +78,11 @@ function open(bytes, key) {
       ]).toString(),
     );
     if (header.equals(v1)) archive.rows.claims = [];
-    if (!header.equals(version)) {
+    if (header.equals(v1) || header.equals(v2)) {
       archive.rows.sync_exclusions = [];
       archive.rows.sync_state = [];
     }
+    if (!header.equals(version)) archive.rows.sync_deferred = [];
     return archive;
   } catch {
     throw new BackupError("Archive damaged or incorrect key.");

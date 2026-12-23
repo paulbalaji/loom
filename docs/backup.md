@@ -32,7 +32,9 @@ From another terminal, search for a known passage and use `npm run loom -- sourc
 
 ## Sync after restore
 
-Version 3 saves the exclusion list for erased provider items. Each key contains the provider name and digests of the account and item IDs. After restore, a new scan of the same account skips those items. Earlier archives have no exclusions. Version 2 includes the claim ledger, while version 1 restores with no claims.
+Version 4 also preserves the [deferred Gmail queue](sync.md#deferred-gmail), including private provider IDs, local slots and retry state. Earlier versions restore an empty queue. Review the current slots after restoring before choosing an action.
+
+Version 3 introduced the exclusion list for erased provider items. Each key contains the provider name and digests of the account and item IDs. After restore, a new scan of the same account skips those items. Earlier archives have no exclusions. Version 2 includes the claim ledger, while version 1 restores with no claims.
 
 Sync does not resume automatically. The archive keeps the account digest and calendar window to prevent a different account or time range from replacing restored data. It omits cursors and scan progress. Explicitly start a new full sync for each provider. If the backup predates an erasure, repeat that erasure before syncing. A newer deletion cannot change an older backup.
 

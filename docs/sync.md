@@ -27,8 +27,27 @@ The CLI reads a token once and sends it only to the selected Google API over HTT
 
 - Stop by ceasing to run the command. Revoke the grant with Google and remove the token file to disconnect. Revocation leaves prior imports in Loom. For expired access, replace the token file for the same account. On rate limits, wait before retrying.
 - On expired history or an invalidated Calendar sync token, append `--restart` **once** to the original command. Then repeat without that flag. A fresh scan marks each item seen and retires absent items only after the final page, including Gmail history catch-up. Restarting repeatedly discards progress. The fixed account and window survive backup and restore. A restore requires a new full scan.
-- A page can contain up to 10 MiB of request JSON. Individual messages and events are limited to 500,000 bytes, with further [import limits](../README.md#import-and-retrieve). An oversized or malformed item blocks its page. [Issue #14](https://github.com/paulbalaji/loom/issues/14) tracks handling these items separately. No automatic skipping or truncation.
+- A page can contain up to 10 MiB of request JSON. Individual messages and events are limited to 500,000 bytes, with further [import limits](../README.md#import-and-retrieve). By default, an oversized or malformed item blocks its page. Gmail supports explicit deferral below.
 - Original versions go into R2 before D1 commits the passages, visibility changes and cursor in one batch. A stale competing page fails. Retrying after a lost response reads the current checkpoint. Failed batches attempt to clean up staged objects. A process killed between stores can leave unindexed R2 data. Keep writers paused during backup and deletion.
+
+## Deferred Gmail
+
+Run `npm run setup` to apply migration 0007 before starting the local Worker. With the Gmail token file configured, add `--defer` to each page you want to process this way. A message that is too large, malformed or temporarily unreadable gets a slot in a local queue. The rest of the page, its checkpoint and those slots commit together. The CLI reports a deferred count. Inspect the queue without a Google connection.
+
+```sh
+npm run sync -- gmail --defer
+npm run loom -- deferred
+```
+
+The owner sees a slot number, reason, number of unsuccessful attempts and last update time. D1 and new encrypted backups store the Gmail ID so the CLI can request that exact message again. The queue stores no MIME bodies. Protect these files as private mailbox metadata. A previously imported version remains visible when a replacement is deferred. Its text can be out of date.
+
+Choose **one** of these actions for an actual slot. The examples use slot 3.
+
+- `npm run sync -- gmail --retry 3` reads only that message after verifying the account. The standard 500,000-byte MIME limit applies.
+- `npm run sync -- gmail --import 3` allows up to 4 MiB of UTF-8 MIME for this single message, including encoded attachments. Loom keeps the complete original and indexes the message text. Extraction and request limits still apply.
+- `npm run loom -- forget-deferred 3` previews permanent local removal, including any previously imported versions and dependent answers. To confirm, repeat it with the returned confirmation as a final argument. This also excludes the item from later syncs. Nothing is deleted from Gmail.
+
+A successful import or confirmed provider removal clears the slot. Another item failure updates it. Retries rotate the write ticket and leave the scan cursor alone. They report `more: false` for that one operation. Resume the main scan separately. A queue of 100 distinct items blocks any page that would overflow it. Resolve items and repeat the page. Authentication errors, rate limits, wrong message IDs, failed listings and storage errors still stop the page.
 
 ## Removal and erasure
 

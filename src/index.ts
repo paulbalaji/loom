@@ -1,4 +1,4 @@
-import { syncCheck, syncStatus, syncPage } from "./sync";
+import { deferred, syncCheck, syncStatus, syncPage } from "./sync";
 import { z } from "zod";
 import { converse } from "./chat";
 import { proposeClaim, reviewClaim, searchClaims } from "./claims";
@@ -95,6 +95,8 @@ async function route(req: Request, env: Env) {
     ),
   );
   switch (path) {
+    case "/sync/deferred":
+      return json(await deferred(env, data));
     case "/sync/status":
       return json(await syncStatus(env, data));
     case "/sync/check":

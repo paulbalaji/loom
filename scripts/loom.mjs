@@ -38,6 +38,10 @@ async function run() {
       return api("/search", { q: arg, ...JSON.parse(extra ?? "{}") });
     case "source":
       return api("/sources/" + arg);
+    case "deferred":
+      return api("/sync/deferred", {});
+    case "forget-deferred":
+      return api("/forget", { slot: Number(arg), confirm: extra });
     case "forget":
       return api("/forget", { kind: arg, key: extra, confirm: options });
     case "identity":
@@ -70,7 +74,7 @@ async function run() {
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, forget, propose, review, claims, identity, remind, inbox, ack, approve, watch or tick",
+        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, approve, watch or tick",
       );
   }
 }

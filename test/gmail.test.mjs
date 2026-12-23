@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gmailPage } from "../scripts/gmail.mjs";
+import { gmailMessage, gmailPage } from "../scripts/gmail.mjs";
+import { options, sync } from "../scripts/sync.mjs";
 
 const start = "90071992547409931";
 const mime = "Subject: Café\r\n\r\nHello, 世界!\r\n";
@@ -232,4 +233,175 @@ test("MIME limit counts decoded bytes, including multibyte characters", async ()
   const atLimit = "é".repeat(250_000);
   assert.equal((await read(atLimit)).changes[0].raw, atLimit);
   await assert.rejects(read(atLimit + "a"), /exceeds 500,000 bytes/);
+});
+
+test("Gmail deferral is explicit and a queued action requires exactly one positive slot", () => {
+  const base = { service: "gmail", bounds: null, restart: false };
+  assert.deepEqual(options(["gmail"]), base);
+  for (const flags of [
+    ["--restart", "--defer"],
+    ["--defer", "--restart"],
+  ])
+    assert.deepEqual(options(["gmail", ...flags]), {
+      ...base,
+      restart: true,
+      defer: true,
+    });
+  for (const args of [
+    ["gmail", "--defer", "--defer"],
+    ["gmail", "--import"],
+    ["gmail", "--retry", "0"],
+    ["gmail", "--retry", "-1"],
+    ["gmail", "--import", "1.5"],
+    ["gmail", "--retry", "9007199254740992"],
+    ["gmail", "--retry", "1", "--restart"],
+    ["gmail", "--defer", "--import", "2"],
+    ["calendar", "--defer"],
+  ])
+    assert.throws(() => options(args));
+});
+
+test("deferred pages keep valid changes and redact only individual read failures", async () => {
+  const profile = { emailAddress: "owner@example.test", historyId: start };
+  const keys = ["ok", "broken", "large", "later", "gone", "excluded"];
+  const get = async (path) => {
+    if (path === "profile") return profile;
+    if (path === "messages") return { messages: keys.map(ref) };
+    const id = path.slice(9);
+    if (id === "later") throw status(503);
+    if (id === "gone") throw status(404);
+    if (id === "excluded") assert.fail("erased item fetched");
+    if (id === "broken") return { id, raw: "invalid*" };
+    if (id === "large")
+      return { id, raw: Buffer.alloc(500001).toString("base64url") };
+    return { id, raw };
+  };
+  let saved;
+  const api = (path, data) => {
+    if (path === "/sync/status") {
+      assert.equal(data.defer, undefined);
+      return { cursor: null, ticket: null };
+    }
+    if (path === "/sync/check") {
+      assert.equal(data.defer, undefined);
+      assert.deepEqual(data.keys, keys);
+      return { excluded: [5] };
+    }
+    assert.equal(path, "/sync/page");
+    saved = data;
+    return { processed: 5, inserted: 1, excluded: 0, deferred: 3, more: true };
+  };
+  await assert.rejects(sync(options(["gmail"]), get, api));
+  assert.equal(saved, undefined);
+  const result = await sync(options(["gmail", "--defer"]), get, api);
+  assert.deepEqual(result, {
+    processed: 6,
+    inserted: 1,
+    excluded: 1,
+    deferred: 3,
+    more: true,
+  });
+  assert.equal(saved.defer, true);
+  assert.deepEqual(saved.cursor, { phase: "history", historyId: start });
+  assert.deepEqual(saved.changes, [
+    { key: "ok", raw: mime },
+    { key: "broken", deferred: "malformed" },
+    { key: "large", deferred: "oversized" },
+    { key: "later", deferred: "transient" },
+    { key: "gone", removed: true },
+  ]);
+});
+
+test("deferral never masks provider-wide failures, invalid listings or mismatched IDs", async () => {
+  const config = options(["gmail", "--defer"]);
+  const api = (path) => {
+    if (path === "/sync/status") return { cursor: null, ticket: null };
+    if (path === "/sync/check") return { excluded: [] };
+    assert.fail("must not commit page");
+  };
+  for (const [resource, code] of [
+    ["profile", 503],
+    ["messages", 503],
+    ["messages/a", 401],
+    ["messages/a", 403],
+    ["messages/a", 429],
+  ]) {
+    const get = (path) => {
+      if (path === resource) throw status(code);
+      if (path === "profile")
+        return { emailAddress: "owner@example.test", historyId: start };
+      return { messages: [ref("a")] };
+    };
+    await assert.rejects(sync(config, get, api), { status: code });
+  }
+  const cursor = await emptyMailbox();
+  await assert.rejects(gmailPage(() => ({}), cursor, undefined, true));
+  await assert.rejects(
+    gmailMessage(() => ({ id: "wrong", raw }), "a", config),
+    /ID mismatch/,
+  );
+  await assert.rejects(
+    gmailMessage(() => {
+      throw status(503);
+    }, "a"),
+    { status: 503 },
+  );
+});
+
+test("retry and import fetch just the selected item and preserve exact MIME at the larger limit", async () => {
+  const prefix = Buffer.from("\uFEFF" + mime);
+  const bytes = Buffer.concat([
+    prefix,
+    Buffer.alloc(4 * 1024 * 1024 - prefix.length, 65),
+  ]);
+  const key = "queued-item";
+  for (const [action, payload, reason] of [
+    ["--retry", bytes, "oversized"],
+    ["--import", bytes, undefined],
+    ["--import", Buffer.concat([bytes, Buffer.of(65)]), "oversized"],
+    ["--import", Buffer.of(255), "malformed"],
+  ]) {
+    const calls = [];
+    const get = (path) => {
+      calls.push(path);
+      if (path === "profile") return { emailAddress: "owner@example.test" };
+      return { id: key, raw: payload.toString("base64url") };
+    };
+    const api = (path, data) => {
+      calls.push(path);
+      assert.equal(data.retry, 7);
+      assert.equal(data.restart, false);
+      if (path === "/sync/status") {
+        assert.equal(data.defer, undefined);
+        assert.equal(data.large, undefined);
+        return { key, cursor: { historyId: start }, ticket: "ticket" };
+      }
+      assert.equal(path, "/sync/page");
+      assert.equal(data.ticket, "ticket");
+      assert.equal(data.defer, true);
+      assert.equal(data.large, action === "--import" ? true : undefined);
+      assert.equal(data.more, false);
+      assert.deepEqual(data.cursor, {});
+      if (reason) assert.deepEqual(data.changes, [{ key, deferred: reason }]);
+      else {
+        assert.equal(data.changes.length, 1);
+        assert.equal(data.changes[0].key, key);
+        assert.ok(Buffer.from(data.changes[0].raw).equals(bytes));
+      }
+      return {
+        processed: 1,
+        inserted: reason ? 0 : 1,
+        deferred: reason ? 1 : 0,
+        excluded: 0,
+        more: false,
+      };
+    };
+    await sync(options(["gmail", action, "7"]), get, api);
+    assert.deepEqual(calls, [
+      "profile",
+      "/sync/status",
+      "messages/" + key,
+      "/sync/page",
+    ]);
+  }
 });

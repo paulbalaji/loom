@@ -15,7 +15,7 @@ A history record can reference more than ten messages. Loom deduplicates IDs wit
 
 Loom fetches the latest copy by Gmail message ID, including for deletion and label events. Old events therefore cannot blindly replace a newer copy or undo a restoration. A missing message (HTTP 404 on the message itself), `TRASH` or `SPAM` produces a removal record for the sync runner. Moving a message out of the inbox alone keeps it in scope.
 
-The [raw message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages) is the full UTF-8 MIME text, including encoded attachments. The adapter rejects invalid base64url, invalid UTF-8 and decoded messages larger than 500,000 bytes. The email importer uses the message's Date header when present and Gmail's internal timestamp as a fallback. Existing import limits still apply. A failed read or import blocks progress through that batch. The adapter never truncates mail or silently skips a failed message.
+The [raw message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages) is the full UTF-8 MIME text, including encoded attachments. The adapter rejects invalid base64url, invalid UTF-8 and decoded messages larger than 500,000 bytes. The email importer uses the message's Date header when present and Gmail's internal timestamp as a fallback. Existing import limits still apply. A failed read or import blocks progress by default. The [opt-in deferred queue](sync.md#deferred-gmail) records individual failures before the checkpoint advances. A separate single-message import accepts up to 4 MiB. No mode truncates mail.
 
 ## Expired history
 

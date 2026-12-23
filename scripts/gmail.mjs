@@ -2,8 +2,15 @@ import { z } from "zod";
 
 const limit = 10;
 const maxMimeBytes = 500_000;
+const maxImportBytes = 4 * 1024 * 1024;
+const interrupted = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_BODY_TIMEOUT",
+]);
 const token = z.string().min(1);
-const messageId = z.string().regex(/^[A-Za-z0-9_-]+$/);
+const messageId = z.string().regex(/^[A-Za-z0-9_-]{1,1024}$/);
 const ref = z.object({ id: messageId });
 const events = z.array(z.object({ message: ref })).default([]);
 const historyRecord = z.object({
@@ -34,22 +41,47 @@ const checkpoint = z.strictObject({
   pending: z.array(messageId).min(1).optional(),
 });
 
-async function latest(get, key) {
-  let result;
+export async function gmailMessage(get, key, { defer, large } = {}) {
+  messageId.parse(key);
+  let data;
   try {
-    result = message.parse(await get("messages/" + key, { format: "raw" }));
+    data = await get("messages/" + key, { format: "raw" });
   } catch (error) {
     if (error.status === 404) return { key, removed: true };
+    if (!defer) throw error;
+    if (error.status) {
+      if (error.status !== 408 && !(error.status >= 500 && error.status < 600))
+        throw error;
+      return { key, deferred: "transient" };
+    }
+    if (
+      error.name === "TimeoutError" ||
+      interrupted.has(error.cause?.code ?? error.code)
+    )
+      return { key, deferred: "transient" };
+    if (error instanceof SyntaxError) return { key, deferred: "malformed" };
     throw error;
   }
-  if (result.id !== key) throw new Error("Gmail message ID mismatch");
+  if (data?.id !== key) throw new Error("Gmail message ID mismatch");
+  try {
+    return decode(key, message.parse(data), defer, large);
+  } catch (error) {
+    if (!defer) throw error;
+    return { key, deferred: "malformed" };
+  }
+}
+
+function decode(key, result, defer, large) {
   if (result.labelIds.some((label) => label === "TRASH" || label === "SPAM"))
     return { key, removed: true };
 
   // Node's base64url decoder silently ignores some malformed input.
   const encoded = result.raw;
-  if (encoded && Buffer.byteLength(encoded, "base64url") > maxMimeBytes)
+  const max = large ? maxImportBytes : maxMimeBytes;
+  if (encoded && Buffer.byteLength(encoded, "base64url") > max) {
+    if (defer) return { key, deferred: "oversized" };
     throw new Error("Gmail message exceeds 500,000 bytes");
+  }
   if (
     !encoded ||
     !/^[\w-]+={0,2}$/.test(encoded) ||
@@ -63,9 +95,13 @@ async function latest(get, key) {
   const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
     bytes,
   );
+  if (!raw.trim() || raw.includes("\0"))
+    throw new Error("Invalid Gmail MIME data");
   const change = { key, raw };
   if (result.internalDate)
-    change.at = new Date(Number(result.internalDate)).toISOString();
+    change.at = z.iso
+      .datetime()
+      .parse(new Date(Number(result.internalDate)).toISOString());
   return change;
 }
 
@@ -86,7 +122,12 @@ async function history(get, params) {
   return historyPage.parse(response);
 }
 
-export async function gmailPage(get, cursor, filter = (keys) => keys) {
+export async function gmailPage(
+  get,
+  cursor,
+  filter = (keys) => keys,
+  defer = false,
+) {
   // Anchor the subsequent catch-up before reading even the first list page.
   const state =
     cursor === null
@@ -136,7 +177,7 @@ export async function gmailPage(get, cursor, filter = (keys) => keys) {
   const keys = [...ids];
   const changes = [];
   for (const key of await filter(keys.slice(0, limit)))
-    changes.push(await latest(get, key));
+    changes.push(await gmailMessage(get, key, { defer }));
   if (keys.length > limit) next.pending = keys.slice(limit);
   return { changes, cursor: next, more: more || keys.length > limit };
 }

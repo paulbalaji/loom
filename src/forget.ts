@@ -2,20 +2,20 @@ import { z } from "zod";
 import { digest } from "./memory";
 import { Failure, kind, label, type Env } from "./types";
 
-const request = z.strictObject({
-  kind,
-  key: label,
-  confirm: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
-});
+const confirmToken = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
+const request = z.union([
+  z.strictObject({ kind, key: label, confirm: confirmToken }),
+  z.strictObject({ slot: z.int().positive(), confirm: confirmToken }),
+]);
 
 // Compare the same ordered snapshot again in the write itself. A new revision or
 // citation between preview and confirmation must never widen the owner's consent.
 const snapshot = `
-  WITH RECURSIVE versions AS (
-    SELECT id,recorded_at FROM sources WHERE kind=? AND source_key=? ORDER BY id
+  WITH RECURSIVE target(kind,source_key) AS (VALUES(?,?)), versions AS (
+    SELECT id,recorded_at FROM sources JOIN target USING(kind,source_key) ORDER BY id
   ), dependent(id) AS (
     SELECT t.source_id FROM turns t
     WHERE t.source_id IN (SELECT id FROM versions) OR EXISTS (
@@ -34,7 +34,9 @@ const snapshot = `
   SELECT
     (SELECT json_group_array(json_array(id,recorded_at)) FROM versions) AS versions,
     (SELECT json_group_array(json_array(id,revision)) FROM linked_claims) AS claims,
-    (SELECT json_group_array(json_array(source_id,state)) FROM affected) AS turns
+    (SELECT json_group_array(json_array(source_id,state)) FROM affected) AS turns,
+    d.slot,d.attempts
+  FROM target t LEFT JOIN sync_deferred d ON t.kind='email' AND t.source_key=d.source_key
 `;
 
 function stale(): never {
@@ -42,41 +44,62 @@ function stale(): never {
 }
 
 export async function forget(env: Env, data: unknown) {
-  const { kind, key, confirm } = request.parse(data);
-  const target = await digest(JSON.stringify([kind, key]));
+  const { confirm, ...selector } = request.parse(data);
   const db = env.DB;
+  const slot = "slot" in selector ? selector.slot : null;
+  const kind = "kind" in selector ? selector.kind : "email";
+  const key =
+    "key" in selector
+      ? selector.key
+      : await db
+          .prepare("SELECT source_key FROM sync_deferred WHERE slot=?")
+          .bind(slot)
+          .first<string>("source_key");
+  const hash = key ? await digest(JSON.stringify([kind, key])) : null;
   const pending = await db
     .prepare(
-      "SELECT confirmation, json_array_length(ids) AS versions FROM pending_erases WHERE target=?",
+      "SELECT target, confirmation, json_array_length(ids) AS versions FROM pending_erases WHERE target=? OR deferred_slot=?",
     )
-    .bind(target)
-    .first<{ confirmation: string; versions: number }>();
+    .bind(hash, slot)
+    .first<{ target: string; confirmation: string; versions: number }>();
+  const target = pending?.target ?? hash;
+  if (!target) throw new Failure(404, "Unknown source");
   if (pending) {
     if (!confirm)
       return {
-        kind,
-        key,
+        ...selector,
         versions: pending.versions,
         pending: true,
         confirm: pending.confirmation,
       };
     if (confirm !== pending.confirmation) stale();
   } else {
-    const view = await db
-      .prepare(snapshot)
-      .bind(kind, key)
-      .first<{ versions: string; turns: string; claims: string }>();
+    const view = await db.prepare(snapshot).bind(kind, key).first<{
+      versions: string;
+      turns: string;
+      claims: string;
+      slot: number | null;
+      attempts: number | null;
+    }>();
     if (!view) throw new Failure(500, "Preview unavailable");
     const versions: [string, string][] = JSON.parse(view.versions);
     const turns: [string, string | null][] = JSON.parse(view.turns);
-    if (!versions.length) throw new Failure(404, "Unknown source");
+    if (slot !== null && slot !== view.slot) stale();
+    if (!versions.length && view.slot === null)
+      throw new Failure(404, "Unknown source");
     const confirmation = await digest(
-      JSON.stringify([target, versions, turns, view.claims]),
+      JSON.stringify([
+        target,
+        versions,
+        turns,
+        view.claims,
+        ...(view.slot === null ? [] : [view.slot, view.attempts]),
+      ]),
     );
     if (!confirm)
       return {
-        kind,
-        key,
+        ...selector,
+        ...(view.slot !== null && { slot: view.slot }),
         versions: versions.length,
         claims: JSON.parse(view.claims).length,
         turns: turns.length,
@@ -87,8 +110,9 @@ export async function forget(env: Env, data: unknown) {
     const receipt = await db
       .prepare(
         `
-      INSERT INTO pending_erases(target,confirmation,ids,turn_ids)
-      SELECT ?,?,?,? FROM (${snapshot}) WHERE versions=? AND turns=? AND claims=?
+      INSERT INTO pending_erases(target,confirmation,ids,turn_ids,deferred_slot)
+      SELECT ?,?,?,?,slot FROM (${snapshot})
+      WHERE versions=? AND turns=? AND claims=? AND slot IS ? AND attempts IS ?
       ON CONFLICT(target) DO NOTHING RETURNING target
     `,
       )
@@ -102,6 +126,8 @@ export async function forget(env: Env, data: unknown) {
         view.versions,
         view.turns,
         view.claims,
+        view.slot,
+        view.attempts,
       )
       .first();
     if (!receipt) stale();

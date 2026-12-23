@@ -41,15 +41,18 @@ export const kind = z.enum([
 export const normalize = (s: string) =>
   s.normalize("NFKC").trim().toLowerCase();
 
+export const rawText = (limit: number) =>
+  z
+    .string()
+    .min(1)
+    .max(limit)
+    .refine((v) => v.trim().length > 0 && !v.includes("\0"));
+
 export const input = z.strictObject({
   kind,
   key: label,
   format: z.literal("google-event").optional(),
-  raw: z
-    .string()
-    .min(1)
-    .max(500_000)
-    .refine((v) => v.trim().length > 0 && !v.includes("\0")),
+  raw: rawText(500_000),
   title: label.optional(),
   at: instant.optional(),
   until: instant.optional(),
