@@ -32,7 +32,7 @@ Use `npm run loom:native -- source SOURCE_ID` with a hit's `source_id` to verify
 
 Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{"key":"sample"}'`. The default key is the filename. Choose distinct keys for files with the same name. Shell history can retain command arguments.
 
-To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set or relationship review invalidates the preview. Erasure removes originals, versions, passages, cited relationships and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
+To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version, relationship and saved turn counts before repeating the command with the returned `confirm` value as a final argument. Changes to the affected versions, relationships or saved turns invalidate the preview. Erasure removes originals, versions, passages, cited relationships, dependent turns and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
 
 ## Import a WhatsApp text export
 
@@ -160,6 +160,30 @@ Each model requires an explicit option per invocation. `embedModel` adds [hybrid
 
 `chatModel` sends the question and retrieved passages to the model. A second request can include the proposed answer and exact quotes for review. The CLI uses the [same answer checks as the Worker](../README.md#chat-and-semantic-search). Before printing a generated answer it repeats the search with the same query vector. If any input or its rank changed, the command exits without printing the draft. A write after that final read can still supersede an answer. Follow the citations when checking a fact.
 
+## Saved conversations
+
+Use `chat` with a thread name to save a question and its result. It requires `owner.token`. Use `ask` for a one-off question. Both commands work offline without a model.
+
+```sh
+npm run loom:native -- chat astronomy 'Where is the telescope?'
+npm run loom:native -- threads
+npm run loom:native -- history astronomy
+```
+
+Names are case-sensitive. Start with an ASCII letter or digit and use up to 64 letters, digits, dots, underscores or hyphens. Reuse a name after restarting Loom or switching models. To send the latest question, current passages and up to four previous question and answer pairs to a trusted local model, choose it explicitly for that turn.
+
+```sh
+npm run loom:native -- chat astronomy 'Who has the telescope key?' '{"chatModel":"qwen2.5:7b"}'
+```
+
+The [local model precautions and embedding options](#read-only-questions) also apply here. History can clarify a reference during drafting. Search and review use the current question, so repeat the subject if a follow-up like “Who has its key?” misses the relevant note. Older excerpts can be sent as history even if you originally read them offline.
+
+The Zig service stores each question, result, status, chat model name, citations and ordered passage IDs separately from searchable sources. This includes unsuccessful answers with status `insufficient`. Before committing, it checks the thread head and repeats the search under the same write lock. If the thread or ranked input IDs changed, it rejects the turn. Check history before retrying an interrupted command in case it committed before the connection closed.
+
+**Retention.** Editing, retiring or forgetting a source removes the first turn that used it in each thread, including as uncited input, and every later turn in that thread. Later answers may depend on earlier replies. This is automatic, including during sync. Unrelated threads and earlier turns remain. Independently typed text in another conversation is outside this dependency check. Native backups include saved turns. Older backups, shell history and model logs may retain deleted material.
+
+**Inspect and delete.** Both listing commands return at most ten items. If `next` is present and non-null, use its value as the last argument to `threads AFTER_NAME` or `history astronomy BEFORE_ID`. History shows the newest page first, ordered oldest to newest within a page. Check `total` and review the latest page before deleting a conversation. Run `npm run loom:native -- forget-thread astronomy HEAD` with the numeric `head` from that review. This deletes the entire thread and leaves source records intact. A changed head invalidates the request.
+
 ## Local embeddings
 
 With a trusted local Ollama instance and an already installed model, run these commands with its model name. Use a distinct name for each model revision.
@@ -219,7 +243,7 @@ Start with `npm run dev:native -- --workspace` for search-only access. To review
 
 Open the printed loopback address and paste the contents of `search.token` or, in management mode, `manage.token`. Keep `owner.token` out of the browser. Avoid shared clipboard history. Lock the page to clear results and the in-memory credential. The page has no persistent login.
 
-**Activity** lists the 30 most recently recorded source versions, including earlier versions. Choose **View original** from activity or search. A deletion preview covers every version of that kind and key, even when viewing a historical result. Check the counts, any pending retry and any sync exclusion before confirming. Erasure also deletes all relationship revisions citing those versions. Backups are separate copies.
+**Activity** lists the 30 most recently recorded source versions, including earlier versions. Choose **View original** from activity or search. A deletion preview covers every version of that kind and key, even when viewing a historical result. Check the counts, any pending retry and any sync exclusion before confirming. Erasure also deletes all relationship revisions citing those versions and dependent [saved turns](#saved-conversations). Backups are separate copies.
 
 For MCP stdio use `node /absolute/path/to/loom/scripts/mcp.mjs --native`. Its only tool is `search_memory`. Search access can reveal all indexed text through repeated queries, and an external agent may forward results to a model. For isolation, run the client under a separate account or sandbox with access only to a private copy of `search.token` in its own `LOOM_NATIVE_DIR`. A process with access to the server directory can read the database and owner token directly.
 
@@ -234,6 +258,10 @@ Use a bearer token and JSON for POST bodies. The search token only permits `/sea
 | POST `/activity` | Accepts `{}` and lists up to 30 recent source versions. |
 | POST `/original` | Accepts `id` and returns the same verified record as GET `/sources/{id}`. |
 | POST `/search` | Accepts `q`, `kind`, `entity`, `from`, `until`, `asOf` and `limit` (1 to 20, default 6). Optional `embedding` holds a `model` and `vector`. An empty query uses just the vector if supplied, otherwise it browses by time. |
+| POST `/threads/list` | Owner only. Names, latest turn IDs and counts after the optional exclusive name `after`. |
+| POST `/threads/history` | Owner only. Accepts `thread` and optional exclusive `beforeId`. Returns the current `head` (0 for an empty thread), `total`, `turns` and `next`. |
+| POST `/threads/append` | Owner only. Accepts `thread`, `head`, `question`, `answer`, `status`, `model` (null for extraction), `citations`, ordered passage IDs in `inputs` and optional `embedding`. Replays a five-hit search. Returns the new `id` or 409 for stale inputs or history. The CLI checks answer support. The service validates references and literal quotes. |
+| POST `/threads/forget` | Owner only. Requires `thread` and matching `head`. Returns the number of turns deleted. |
 | POST `/embeddings/pending` | Accepts a model name in `model`. Returns up to 16 passages missing an embedding for that model. |
 | POST `/embeddings` | Indexes a `source_id`, `ordinal`, `model` and `vector`. Use `embedding FILE` to supply the same JSON via the CLI. |
 | POST `/sync/state`, `/sync/deferred` | Read the checkpoint or queue for a binding. |
