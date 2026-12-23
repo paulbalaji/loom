@@ -8,6 +8,8 @@ Loom is a single-owner memory service for personal records. Import an original o
 
 Prefer a standalone local backend? The [Zig service](docs/native-service.md) stores notes, documents and [WhatsApp text exports](docs/native-service.md#import-a-whatsapp-text-export) in its own SQLite archive. It supports [read-only questions with citations](docs/native-service.md#read-only-questions), [historical answers](docs/native-service.md#ask-about-an-earlier-date), [opt-in saved conversations](docs/native-service.md#saved-conversations) with [follow-up questions](docs/native-service.md#resolve-a-follow-up) and [evidence inspection](docs/native-service.md#inspect-a-saved-answer), keyword and optional local vector search, [exact Gmail and Calendar originals from synthetic files](docs/native-service.md#import-original-gmail-and-calendar-records), historical citations, [reviewed relationships](docs/native-service.md#review-relationships), daily briefings, a read-only MCP tool and a [local workspace](docs/native-service.md#access) for search, original inspection, relationship review and confirmed erasure. Use the [native backup commands](docs/native-service.md#backup-and-restore) for this archive.
 
+The native CLI accepts [oMLX on Apple Silicon](docs/native-service.md#omlx-on-apple-silicon) or Ollama for optional generation and embeddings. With neither selected it returns excerpts.
+
 ## Try the Worker
 
 Use Node 26.1 or newer. From the repository root, run these commands and accept the local migration prompt.

@@ -4,12 +4,13 @@ import { answer } from "../src/models.ts";
 import { chatInput } from "../src/types.ts";
 import { localModel, queryEmbedding } from "./native-embeddings.mjs";
 import {
+  localChat,
   needsConfirmation,
   resolveCandidates,
   validSubject,
 } from "./native-reference.mjs";
 
-// Match records.instant in the native service before sending anything to Ollama.
+// Match records.instant in the native service before sending anything to a model.
 const utc = z.iso
   .datetime({ precision: 0 })
   .or(z.iso.datetime({ precision: 3 }))
@@ -108,10 +109,7 @@ async function question(api, message, options, thread) {
     throw new Error("Expected from before until");
   if (followUp && (!thread || !chatModel))
     throw new Error("followUp requires chat with a local chatModel");
-  const chat = chatInput.safeParse({
-    message,
-    provider: chatModel ? "ollama" : "extract",
-  });
+  const chat = chatInput.safeParse({ message });
   if (!chat.success)
     throw new Error("Expected a non-empty question up to 4000 characters");
   const q = chat.data.message;
@@ -177,9 +175,10 @@ async function question(api, message, options, thread) {
   const { hits, semantic } = await api("/search", query);
   let response;
   try {
+    const local = localChat(chatModel, query.q);
     response = await answer(
-      { OLLAMA_CHAT_MODEL: chatModel },
-      { ...chat.data, message: query.q, ...(scoped && { scope }) },
+      local.env,
+      { ...local.chat, ...(scoped && { scope }) },
       hits,
       chatModel && prior
         ? prior.turns

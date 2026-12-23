@@ -218,7 +218,7 @@ A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings
 
 Current search, including vector and hybrid search, skips calendar entries with unresolved provider updates. If those are the only matches, `ask` returns `no_hits`. This does not establish that a meeting was cancelled. Check the [retry queue](#normalized-connector-pages). An explicit [historical question](#ask-about-an-earlier-date) can still show what the archive recorded at the selected time.
 
-For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. Loom requests `think: false` for structured Ollama responses. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
+For optional generation, use [oMLX](#omlx-on-apple-silicon) or a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. Loom requests `think: false` for structured Ollama responses. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
 
 ```sh
 npm run loom:native -- ask 'Where is the telescope?' '{"chatModel":"qwen2.5:7b"}'
@@ -228,6 +228,29 @@ npm run loom:native -- ask 'Where is the telescope?' '{"embedModel":"all-minilm"
 Each model requires an explicit option per invocation. `embedModel` adds [hybrid search](#local-embeddings) and sends just the question for embedding. Index that model first. On embedding failure the CLI falls back to keywords and reports `semantic: "unavailable"`. With only `embedModel` you still get excerpts.
 
 `chatModel` sends the question and retrieved passages to the model. A second request can include the proposed answer and exact quotes for review. The CLI uses the [same answer checks as the Worker](../README.md#chat-and-semantic-search). Before printing a generated answer it repeats the search with the same query vector. If any input or its rank changed, the command exits without printing the draft. A write after that final read can still supersede an answer. Follow the citations when checking a fact.
+
+### oMLX on Apple Silicon
+
+See the [local inference trials](local-inference.md) for Qwen and Jina results. Warm up the model before using Loom. A cold load can exceed the 20 s request deadline.
+
+Start [oMLX](https://github.com/jundot/omlx/releases/tag/v0.8.9) with downloaded models in separate subdirectories. This example assumes a trusted single-user machine, local inference and no API key. Point the server at the directory containing your models.
+
+```sh
+omlx serve --model-dir "$HOME/Models" --host 127.0.0.1 --port 8000 --headless
+```
+
+In another terminal, check the IDs returned by `curl -fsS http://127.0.0.1:8000/v1/models`. Prefix the exact ID with `omlx+` for the native CLI. Plain names still select Ollama. Chat and embedding models are independent.
+
+```sh
+npm run loom:native -- ask 'Where is the telescope?' '{"chatModel":"omlx+Qwen3.5-9B-4bit"}'
+npm run loom:native -- chat travel 'Where did I park?' '{"chatModel":"omlx+Qwen3.5-9B-4bit"}'
+npm run loom:native -- index omlx+jina-embeddings-v5-omni-nano-retrieval-mlx
+npm run loom:native -- hybrid omlx+jina-embeddings-v5-omni-nano-retrieval-mlx 'Where is the telescope?'
+```
+
+Use the same prefixed ID in `embedModel` on `ask` or `chat`. Loom keeps the prefix in saved turns and embedding keys, and removes it for requests to `/v1/chat/completions` and `/v1/embeddings`. For the exact [Jina Omni Nano retrieval ID](https://huggingface.co/jinaai/jina-embeddings-v5-omni-nano-retrieval-mlx) above, Loom marks indexed text with `Document: ` and queries with `Query: `. Aliases and other IDs receive unprefixed text. Only text is sent.
+
+Warm the selected model before use. Each request has a 20-second timeout. Chat requests disable thinking, request JSON and cap generation at 800 tokens. A failed or truncated chat request stops the turn. The CLI never switches model servers on error. Keep server-side model fallback, remote helpers and prompt logging disabled for private use. Review server caches and retention separately. These options apply to the native CLI only.
 
 ### Source history
 
@@ -336,16 +359,16 @@ Use the new reply's ID each time. This explicitly reuses the last confirmed subj
 
 ## Local embeddings
 
-With a trusted local Ollama instance and an already installed model, run these commands with its model name. Use a distinct name for each model revision.
+Use a trusted local [oMLX](#omlx-on-apple-silicon) or Ollama server with an installed embedding model. Use a distinct name for each model revision.
 
-`index`, `hybrid`, `ask` and `chat` accept 1 to 256 ASCII letters, digits or `._:/-`, starting with a letter or digit. They reject explicit `:cloud` and `-cloud` tags before accessing the archive or Ollama. A local name cannot guarantee that your model server keeps the data on this machine.
+`index`, `hybrid`, `ask` and `chat` accept an optional lowercase `omlx+` prefix followed by an ASCII letter or digit and then ASCII letters, digits or `._:/-`. The full name is limited to 256 characters. They reject explicit `:cloud` and `-cloud` tags before accessing the archive or model server. A local name cannot guarantee that your model server keeps the data on this machine.
 
 ```sh
 npm run loom:native -- index all-minilm
 npm run loom:native -- hybrid all-minilm 'Where is the telescope?'
 ```
 
-Indexing sends up to 16 titles and excerpts to `127.0.0.1:11434` for vectors, including historical versions. Hybrid search sends the query. Check how your model server handles input before opting in. The native service itself performs no network calls to models.
+Indexing sends up to 16 titles and excerpts to the selected loopback server for vectors, including historical versions. Hybrid search sends the query. Check how your model server handles input before opting in. The native service itself performs no network calls to models.
 
 Repeat `index` while `more` is true. A retry skips passages already committed for that model. You can keep querying an old model while building a replacement. A query explicitly selects one model and can see partial coverage during indexing. With no matching vectors the keyword results remain available. If the model call fails, the CLI uses keyword search and reports `unavailable`. The normal `search` command, browser and MCP use keywords by default.
 
