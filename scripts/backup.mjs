@@ -19,7 +19,8 @@ import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
 
 const state = resolve(".wrangler/state");
-const version = Buffer.from("LOOM\x01");
+const version = Buffer.from("LOOM\x02");
+const legacy = Buffer.from("LOOM\x01");
 const exclusive = { flag: "wx", mode: 0o600 };
 class BackupError extends Error {}
 
@@ -28,6 +29,8 @@ class BackupError extends Error {}
 const tables = {
   sources: "id,kind,source_key,recorded_at,superseded_at",
   passages: "id,source_id,ordinal,title,body,entities,starts,ends",
+  claims:
+    "id,revision,source_id,ordinal,text,model,valid_from,valid_until,status,action,recorded_at",
   identities: "alias,entity",
   turns:
     "source_id,thread,question,answer,provider,citations,created,history_ids",
@@ -50,7 +53,8 @@ function seal(snapshot, key) {
 }
 
 function open(bytes, key) {
-  if (!bytes.subarray(0, version.length).equals(version))
+  const header = bytes.subarray(0, version.length);
+  if (!header.equals(version) && !header.equals(legacy))
     throw new BackupError("Unsupported archive version.");
   const start = version.length + 12;
   const cipher = createDecipheriv(
@@ -59,15 +63,17 @@ function open(bytes, key) {
     bytes.subarray(version.length, start),
     { authTagLength: 16 },
   );
-  cipher.setAAD(version);
+  cipher.setAAD(header);
   cipher.setAuthTag(bytes.subarray(-16));
   try {
-    return JSON.parse(
+    const archive = JSON.parse(
       Buffer.concat([
         cipher.update(bytes.subarray(start, -16)),
         cipher.final(),
       ]).toString(),
     );
+    if (header.equals(legacy)) archive.rows.claims = [];
+    return archive;
   } catch {
     throw new BackupError("Archive damaged or incorrect key.");
   }

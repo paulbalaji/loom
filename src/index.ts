@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { converse } from "./chat";
+import { proposeClaim, reviewClaim, searchClaims } from "./claims";
 import { forget } from "./forget";
 import { indexBatch, ingest, now, original, search } from "./memory";
 import {
@@ -91,6 +92,12 @@ async function route(req: Request, env: Env) {
     new TextDecoder("utf-8", { fatal: true }).decode(await read(req)),
   );
   switch (path) {
+    case "/claims":
+      return json(await proposeClaim(env, data));
+    case "/claims/review":
+      return json(await reviewClaim(env, data));
+    case "/claims/search":
+      return json(await searchClaims(env, data));
     case "/sources":
       return json(await ingest(env, input.parse(data)));
     case "/forget":

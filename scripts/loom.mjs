@@ -7,6 +7,12 @@ const api = client("LOOM_TOKEN");
 
 async function run() {
   switch (command) {
+    case "propose":
+      return api("/claims", JSON.parse(arg));
+    case "review":
+      return api("/claims/review", JSON.parse(arg));
+    case "claims":
+      return api("/claims/search", JSON.parse(arg ?? "{}"));
     case "import": {
       const raw = new TextDecoder("utf-8", {
         fatal: true,
@@ -64,7 +70,7 @@ async function run() {
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, forget, identity, remind, inbox, ack, approve, watch or tick",
+        "Use import, remember, ask, search, source, forget, propose, review, claims, identity, remind, inbox, ack, approve, watch or tick",
       );
   }
 }

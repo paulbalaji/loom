@@ -6,17 +6,17 @@ Run `npm run setup` to apply pending migrations before starting Loom. Pause impo
 npm run loom -- forget note ticket
 ```
 
-The preview reports how many versions, conversation turns and reply records would be removed. It leaves the archive unchanged. Check those counts before repeating the command with the returned `confirm` value.
+The preview reports how many versions, linked claims, conversation turns and reply records would be removed. It leaves the archive unchanged. Check those counts before repeating the command with the returned `confirm` value.
 
 ```sh
 npm run loom -- forget note ticket <confirm>
 ```
 
-HTTP clients use owner-authenticated `POST /forget` with `{"kind":"note","key":"ticket"}`. Include the returned `confirm` string in the same object to proceed. A change to the selected versions, linked turns or reply status invalidates the preview. On HTTP 409, preview again.
+HTTP clients use owner-authenticated `POST /forget` with `{"kind":"note","key":"ticket"}`. Include the returned `confirm` string in the same object to proceed. A change to the selected versions, linked claims, linked turns or reply status invalidates the preview. On HTTP 409, preview again.
 
 ## What gets removed
 
-Loom removes every recorded version of this kind and key, its passages, embeddings, full-text results and R2 originals. This includes superseded versions used for historical search. Deleting a chat source also removes its conversation turn. Any turn directly citing a deleted version loses its answer and associated reply record, even if it also cited another source.
+Loom removes every recorded version of this kind and key, all revisions of its claims, its passages, embeddings, full-text results and R2 originals. This includes superseded versions used for historical search. Deleting a chat source also removes its conversation turn. Any turn directly citing a deleted version loses its answer and associated reply record, even if it also cited another source.
 
 For new model calls, Loom records which earlier turns it supplied as context. Deletion follows those links recursively, including turns that may have ignored the context. The preview includes them in its counts. Extractive responses use direct evidence alone. Older turns from before migration 0003 have no recorded history links.
 

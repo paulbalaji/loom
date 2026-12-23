@@ -24,12 +24,16 @@ const snapshot = `
     )
     UNION
     SELECT t.source_id FROM turns t, json_each(t.history_ids) h JOIN dependent d ON d.id=h.value
+  ), linked_claims AS (
+    SELECT id, max(revision) AS revision FROM claims
+    WHERE source_id IN (SELECT id FROM versions) GROUP BY id ORDER BY id
   ), affected AS (
     SELECT d.id AS source_id,r.state FROM dependent d LEFT JOIN replies r ON r.id=d.id
     ORDER BY d.id
   )
   SELECT
     (SELECT json_group_array(json_array(id,recorded_at)) FROM versions) AS versions,
+    (SELECT json_group_array(json_array(id,revision)) FROM linked_claims) AS claims,
     (SELECT json_group_array(json_array(source_id,state)) FROM affected) AS turns
 `;
 
@@ -61,19 +65,20 @@ export async function forget(env: Env, data: unknown) {
     const view = await db
       .prepare(snapshot)
       .bind(kind, key)
-      .first<{ versions: string; turns: string }>();
+      .first<{ versions: string; turns: string; claims: string }>();
     if (!view) throw new Failure(500, "Preview unavailable");
     const versions: [string, string][] = JSON.parse(view.versions);
     const turns: [string, string | null][] = JSON.parse(view.turns);
     if (!versions.length) throw new Failure(404, "Unknown source");
     const confirmation = await digest(
-      JSON.stringify([target, versions, turns]),
+      JSON.stringify([target, versions, turns, view.claims]),
     );
     if (!confirm)
       return {
         kind,
         key,
         versions: versions.length,
+        claims: JSON.parse(view.claims).length,
         turns: turns.length,
         replies: turns.filter(([, state]) => state !== null).length,
         confirm: confirmation,
@@ -83,7 +88,7 @@ export async function forget(env: Env, data: unknown) {
       .prepare(
         `
       INSERT INTO pending_erases(target,confirmation,ids,turn_ids)
-      SELECT ?,?,?,? FROM (${snapshot}) WHERE versions=? AND turns=?
+      SELECT ?,?,?,? FROM (${snapshot}) WHERE versions=? AND turns=? AND claims=?
       ON CONFLICT(target) DO NOTHING RETURNING target
     `,
       )
@@ -96,6 +101,7 @@ export async function forget(env: Env, data: unknown) {
         key,
         view.versions,
         view.turns,
+        view.claims,
       )
       .first();
     if (!receipt) stale();

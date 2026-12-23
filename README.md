@@ -48,6 +48,10 @@ Use a stable, unique key within each kind. File imports default to the basename.
 
 Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exclusive), `asOf` and `limit` (1 to 20). Event times use ISO 8601 with a zone. `asOf` selects the version visible at an earlier ingestion time. Identity mappings apply at query time, including to historical searches. Only link aliases you have confirmed.
 
+## Review claims
+
+Use the owner-only [claims ledger](docs/claims.md) to submit an interpretation of a specific passage, compare it with the original, and approve, correct or reject it. Query earlier decisions with `asOf`. Review keeps conflicting proposals and revision history separate from raw search, chat and MCP.
+
 ## Backup and deletion
 
 Stop all writers before creating an [encrypted offline backup](docs/backup.md). Test the restore in a fresh checkout. The archive excludes credentials and cached embeddings. Local working data is still readable on disk.
@@ -72,7 +76,7 @@ npm run loom -- watch
 
 `watch` polls every minute, prints newly seen inbox items to that terminal and processes an embedding batch. The local development server needs this loop or manual ticks for periodic work. Reading the inbox also checks due reminders. Use `ack <id>` to dismiss one. A restart can show unacknowledged reminders again.
 
-The optional WhatsApp adapter accepts signed owner texts, produces a draft using local retrieval or Ollama, and waits for `approve <id>` before sending. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
+The optional WhatsApp adapter accepts signed owner texts, produces a draft using local retrieval or Ollama, and waits for `approve <id>` before sending. Each draft has a fresh approval ID, including after a replay. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
 
 ## Other clients
 
@@ -85,6 +89,9 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /forget | Preview with `{kind,key}`, confirm with `{kind,key,confirm}` |
 | POST /search | Search fields above, or `{}` for recent passages |
 | POST /chat | `{message,thread?,provider?}` |
+| POST /claims | `{source_id,ordinal,text,model,from,until?}` |
+| POST /claims/review | `{id,revision,action}`, plus replacement text and validity for a correction |
+| POST /claims/search | [Claim filters](docs/claims.md), defaulting to approved records |
 | POST /identity | `{entity,aliases}` |
 | POST /reminders | `{body,due}` |
 | POST /tick | `{}` |

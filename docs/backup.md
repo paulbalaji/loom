@@ -12,7 +12,7 @@ node scripts/backup.mjs key "$LOOM_BACKUP_KEY_FILE"
 node scripts/backup.mjs create /path/to/backup.loom
 ```
 
-Protect the key and keep a recoverable copy separate from the archive. Anyone with both can read the archive. Losing the key makes recovery impossible. The key is 32 random bytes. Version 1 uses [Node's AES-256-GCM](https://nodejs.org/docs/latest-v24.x/api/crypto.html#class-cipheriv) with a fresh 12-byte nonce, an authenticated version header and a 16-byte tag. Both files request owner-only permissions.
+Protect the key and keep a recoverable copy separate from the archive. Anyone with both can read the archive. Losing the key makes recovery impossible. The key is 32 random bytes. Version 2 adds the claim ledger. Restoring a version 1 archive starts with no claims. Both versions use [Node's AES-256-GCM](https://nodejs.org/docs/latest-v24.x/api/crypto.html#class-cipheriv) with a fresh 12-byte nonce, an authenticated version header and a 16-byte tag. Both files request owner-only permissions.
 
 ## Restore
 
@@ -32,7 +32,7 @@ From another terminal, search for a known passage and use `npm run loom -- sourc
 
 ## Scope and retention
 
-- The encrypted JSON snapshot includes all indexed source revisions, referenced R2 originals, passages, aliases, conversation history, citations, reminders and reply records. Export fails on pending erasures, damaged originals or broken citation targets.
+- The encrypted JSON snapshot includes all indexed source revisions, referenced R2 originals, passages, claim revisions, aliases, conversation history, citations, reminders and reply records. Export fails on pending erasures, damaged originals, invalid conversation dependencies or broken citation targets.
 - Restore rebuilds full-text search from the preserved passages. Cached vectors, credentials and unreferenced objects are excluded. With a local embedding model configured, run `npm run loom -- tick` until zero passages are indexed.
 - The archive is held in memory. This prototype targets small local archives and does not back up a deployed Cloudflare account. Local state stays readable on disk.
 - Archives remain until you delete them. Deleting a source from Loom leaves older backups intact. Retire affected copies or repeat deletion after restoring them. Keep independent originals and test a restore before relying on a backup.

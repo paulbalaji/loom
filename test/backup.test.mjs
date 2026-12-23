@@ -60,10 +60,22 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     raw: "Lochside pier 4",
     entities: ["Kay"],
   };
-  let first, second, chat, reminder, followUp, originalApproval;
+  let first, second, chat, reminder, followUp, originalApproval, claim;
   try {
     first = await store.api("/sources", note);
     second = await store.api("/sources", { ...note, raw: "Lochside pier 5" });
+    claim = await store.api("/claims", {
+      source_id: second.id,
+      ordinal: 0,
+      model: "example",
+      text: "Ferry at pier 5",
+      from: "2025-01-01T00:00:00Z",
+    });
+    await store.api("/claims/review", {
+      id: claim.id,
+      revision: 1,
+      action: "approve",
+    });
     await store.api("/identity", {
       entity: "kay@example.test",
       aliases: ["Kay"],
@@ -118,6 +130,13 @@ test("offline encrypted restore preserves citations, originals and aliases", asy
     ).hits;
     assert.equal(hits.length, 1);
     assert.equal(hits[0].source_id, second.id);
+    const { claims } = await restored.api("/claims/search", { id: claim.id });
+    assert.equal(claims[0].revision, 2);
+    assert.equal(claims[0].evidence, hits[0].body);
+    assert.equal(
+      (await restored.db.prepare("SELECT count(*) AS n FROM claims").first()).n,
+      2,
+    );
     const turn = await restored.db
       .prepare("SELECT citations FROM turns WHERE source_id=?")
       .bind(chat.id)
