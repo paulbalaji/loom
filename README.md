@@ -108,6 +108,8 @@ npm run loom -- watch
 
 The optional WhatsApp adapter saves signed owner texts in D1 before acknowledging them. It drafts replies in the background using local retrieval or Ollama. Check `inbox` for queued messages and drafts. Sending requires `approve <id>`. Each draft has a fresh approval ID, including after a replay. Review the exact body and recipient in the inbox. The adapter is disabled by default. See [eligibility and configuration](docs/architecture.md#whatsapp) before considering a live connection.
 
+For [local operator alerts](docs/monitor.md), run `node scripts/monitor.mjs` in a separate terminal. Use `--once` for a single check. The monitor reads aggregate counts and delays without processing jobs or printing messages.
+
 ## Other clients
 
 Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes require `Content-Type: application/json`. The separate `LOOM_READ_TOKEN` only authorizes `POST /search`. Keep both secret. Search alone can disclose the entire indexed archive.
@@ -126,7 +128,9 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /identity | `{entity,aliases}` |
 | POST /reminders | `{body,due}` |
 | POST /tick | `{}` |
-| GET /inbox | Outstanding reminders and reply drafts |
+| GET /inbox | Outstanding reminders, reply drafts and queued WhatsApp jobs |
+| GET /ops | Owner-only [queue delays and uncertain send counts](docs/monitor.md) |
+| POST /ack-reply | `{id}` after [manual reconciliation](docs/monitor.md#acknowledge-an-uncertain-reply) of an uncertain send |
 | POST /ack, POST /approve | `{id}` for a reminder or draft respectively |
 
 For MCP, configure a trusted stdio client with command `node` and argument `/absolute/path/to/loom/scripts/mcp.mjs`. The Worker must be running. The server exposes only `search_memory`. The client may forward results to its own model provider. For isolation, pass only the read token via the environment and run the adapter without filesystem access to owner credentials or the database.

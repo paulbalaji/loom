@@ -32,14 +32,38 @@ const notification = z.object({
 
 const windowSeconds = 23 * 3600;
 const maxAttempts = 5;
-const due = `account=? AND available<=unixepoch() AND expires>unixepoch() AND attempts<${maxAttempts}`;
+const eligible = `available<=unixepoch() AND expires>unixepoch() AND attempts<${maxAttempts}`;
+const due = `account=? AND ${eligible}`;
 
-// The fifth attempt can still succeed while its lease is live. Count the
-// entire queue before limiting the owner preview to its first 100 jobs.
+// The fifth attempt can still succeed while its lease is live.
+const exhausted = `attempts>=${maxAttempts} AND (owner IS NULL OR available<=unixepoch())`;
+const uncertain = `acknowledged_at IS NULL AND (state='unknown'
+  OR (state='sending' AND (sending_at IS NULL OR sending_at<=unixepoch()-60)))`;
+
+// Monitor every configuration, including jobs stranded by account changes.
+export const whatsAppOps = `
+  SELECT
+    count(*) FILTER (WHERE expires>unixepoch()) AS queued,
+    count(*) FILTER (WHERE expires>unixepoch() AND ${exhausted}) AS exhausted,
+    coalesce(max(unixepoch()-available) FILTER (WHERE ${eligible}), 0) AS oldestDueSeconds,
+    coalesce(max(unixepoch()-expires) FILTER (WHERE expires<=unixepoch()), 0) AS oldestExpiredSeconds,
+    (SELECT count(*) FROM replies WHERE ${uncertain}) AS uncertain
+  FROM whatsapp_jobs`;
+
+export async function acknowledgeReply(env: Env, id: string) {
+  const change = await env.DB.prepare(
+    `UPDATE replies SET acknowledged_at=unixepoch() WHERE approval_id=? AND ${uncertain}`,
+  )
+    .bind(id)
+    .run();
+  return { acknowledged: change.meta.changes === 1 };
+}
+
+// Count the entire queue before limiting the owner preview to its first 100 jobs.
 export const queuedWhatsApp = `
   WITH jobs AS (
     SELECT id,attempts,available,expires,
-      (attempts>=${maxAttempts} AND (owner IS NULL OR available<=unixepoch())) AS exhausted
+      (${exhausted}) AS exhausted
     FROM whatsapp_jobs WHERE expires>unixepoch()
   )
   SELECT id,attempts,available,expires,
@@ -247,7 +271,7 @@ export async function approve(env: Env, id: string) {
   }
   // A concurrent approval cannot claim the same draft. Never retry an ambiguous delivery automatically.
   const draft = await env.DB.prepare(
-    "UPDATE replies SET state='sending' WHERE approval_id=? AND recipient=? AND state='pending' AND expires>? RETURNING body",
+    "UPDATE replies SET state='sending',sending_at=unixepoch() WHERE approval_id=? AND recipient=? AND state='pending' AND expires>? RETURNING body",
   )
     .bind(id, env.WA_OWNER, now())
     .first<{ body: string }>();
@@ -281,7 +305,7 @@ export async function approve(env: Env, id: string) {
     /* Persist uncertainty for manual reconciliation. */
   }
   await env.DB.prepare(
-    "UPDATE replies SET state=? WHERE approval_id=? AND state='sending'",
+    "UPDATE replies SET state=?,sending_at=NULL,acknowledged_at=NULL WHERE approval_id=? AND state='sending'",
   )
     .bind(state, id)
     .run();

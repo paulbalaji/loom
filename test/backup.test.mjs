@@ -260,6 +260,17 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
     assert.equal(inbox.reminders[0].id, reminder.id);
     assert.equal(inbox.replies[0].state, "unknown");
     assert.notEqual(inbox.replies[0].id, originalApproval);
+    assert.equal((await restored.api("/ops")).uncertain, 1);
+    assert.deepEqual(
+      await restored.api("/ack-reply", { id: originalApproval }),
+      { acknowledged: false },
+    );
+    assert.deepEqual(
+      await restored.api("/ack-reply", { id: inbox.replies[0].id }),
+      { acknowledged: true },
+    );
+    assert.equal((await restored.api("/ops")).uncertain, 0);
+    assert.deepEqual((await restored.api("/inbox")).replies, []);
     const linked = await restored.db
       .prepare("SELECT history_ids FROM turns WHERE source_id=?")
       .bind(followUp.id)

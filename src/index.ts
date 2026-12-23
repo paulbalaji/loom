@@ -14,7 +14,14 @@ import {
   searchInput,
   type Env,
 } from "./types";
-import { approve, queuedWhatsApp, retryWhatsApp, webhook } from "./whatsapp";
+import {
+  acknowledgeReply,
+  approve,
+  queuedWhatsApp,
+  retryWhatsApp,
+  webhook,
+  whatsAppOps,
+} from "./whatsapp";
 
 function json(value: unknown, status = 200) {
   return Response.json(value, {
@@ -74,6 +81,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
   if (method === "GET") {
     if (/^\/sources\/[a-f0-9]{64}$/.test(path))
       return json(await original(env, path.slice(9)));
+    if (path === "/ops") return json(await env.DB.prepare(whatsAppOps).first());
     if (path === "/inbox") {
       await due(env);
       const [reminders, replies, queued] = await env.DB.batch<
@@ -83,7 +91,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
           "SELECT * FROM reminders WHERE ready_at IS NOT NULL AND acknowledged_at IS NULL ORDER BY due",
         ),
         env.DB.prepare(
-          "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE state IN ('unknown','sending') OR (state='pending' AND expires>?)",
+          "SELECT approval_id AS id,recipient,body,expires,state FROM replies WHERE acknowledged_at IS NULL AND (state IN ('unknown','sending') OR (state='pending' AND expires>?))",
         ).bind(now()),
         env.DB.prepare(queuedWhatsApp),
       ]);
@@ -172,10 +180,12 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
         .run();
       return json({ acknowledged: change.meta.changes === 1 });
     }
+    case "/ack-reply":
     case "/approve": {
       const { id } = z
         .strictObject({ id: z.string().regex(/^[0-9a-f]{64}$/) })
         .parse(data);
+      if (path === "/ack-reply") return json(await acknowledgeReply(env, id));
       return json(await approve(env, id));
     }
     case "/tick":

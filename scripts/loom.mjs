@@ -198,6 +198,7 @@ async function run() {
     case "inbox":
       return api("/inbox");
     case "ack":
+    case "ack-reply":
     case "approve":
       return api("/" + command, { id: arg });
     case "watch": {
@@ -221,7 +222,7 @@ async function run() {
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, approve, watch or tick",
+        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, ack-reply, approve, watch or tick",
       );
   }
 }
