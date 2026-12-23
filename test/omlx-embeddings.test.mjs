@@ -82,24 +82,30 @@ test("Jina retrieval marks documents and queries even for a single pending passa
   assert.deepEqual(input, [["Document: Title\nBody 0"], ["Query: Where?"]]);
 });
 
-test("malformed oMLX batches fail before the first write", async (t) => {
+test("malformed oMLX and Ollama batches fail before the first write", async (t) => {
+  const writes = [];
   const api = async (path) => {
-    assert.equal(path, "/embeddings/pending");
+    if (path !== "/embeddings/pending") writes.push(path);
     return { items, more: false };
   };
-  let data;
-  t.mock.method(globalThis, "fetch", async () => Response.json({ data }));
-  for (data of [
+  let response;
+  t.mock.method(globalThis, "fetch", async () => Response.json(response));
+  for (const data of [
     [first],
     [first, first],
     [second, first],
     [first, { embedding: [1, 2] }],
-    [first, { index: 1, embedding: [1] }],
-    [first, { index: 1, embedding: [null, 1] }],
-    [first, { index: 1, embedding: [0, 0] }],
-    [first, { index: 1, embedding: [1e100, 1] }],
-  ])
+  ]) {
+    response = { data };
     await assert.rejects(indexBatch(api, model), /unavailable/);
+  }
+  for (const embedding of [[1], [null, 1], [0, 0], [1e-100, 0], [1e100, 1]]) {
+    response = { data: [first, { index: 1, embedding }] };
+    await assert.rejects(indexBatch(api, model), /unavailable/);
+    response = { embeddings: [first.embedding, embedding] };
+    await assert.rejects(indexBatch(api, "synthetic"), /unavailable/);
+  }
+  assert.deepEqual(writes, []);
 });
 
 test("oMLX failure preserves keyword search without trying another model", async (t) => {

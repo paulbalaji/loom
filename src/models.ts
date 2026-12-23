@@ -18,18 +18,28 @@ export async function post(
   return response.json();
 }
 
+export const embeddingVector = z
+  .array(z.number())
+  .min(1)
+  .max(8192)
+  .refine((vector) => {
+    // Both cosine kernels divide by sqrt(leftSquared * rightSquared).
+    const squared = vector.reduce((sum, x) => sum + x * x, 0);
+    return squared * squared > 0 && Number.isFinite(squared * squared);
+  });
+
 export async function embed(model: string, input: string[]) {
   const value = await post("http://127.0.0.1:11434/api/embed", {
     model,
     input,
   });
-  const { embeddings } = z
-    .object({
-      embeddings: z
-        .array(z.array(z.number()).min(1).max(8192))
-        .length(input.length),
-    })
-    .parse(value);
+  const result = z
+    .object({ embeddings: z.array(embeddingVector).length(input.length) })
+    .safeParse(value);
+  if (!result.success) throw new Failure(502, "Invalid embedding batch");
+  const { embeddings } = result.data;
+  if (embeddings.some((vector) => vector.length !== embeddings[0]!.length))
+    throw new Failure(502, "Invalid embedding batch");
   return embeddings;
 }
 
