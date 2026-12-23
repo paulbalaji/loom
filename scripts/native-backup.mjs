@@ -57,7 +57,7 @@ function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
     db.prepare("PRAGMA application_id").get().application_id !== 0x4c4f4f4d ||
-    ![1, 2].includes(version)
+    ![1, 2, 3].includes(version)
   )
     throw new BackupError("Unsupported native database.");
   const tables = new Map([
@@ -67,7 +67,7 @@ function verify(db) {
     ["identities", "alias,entity"],
     ["fulltext", "title,body,entities"],
   ]);
-  if (version === 2) {
+  if (version >= 2) {
     tables.set("sync_state", "provider,account,checkpoint");
     tables.set("sync_exclusions", "source_key");
     tables.set(
@@ -76,6 +76,7 @@ function verify(db) {
     );
     tables.set("embeddings", "passage_id,model,embedding");
   }
+  if (version >= 3) tables.set("briefing_delivery", "id,last_start");
   const columns = db.prepare(
     "SELECT name FROM pragma_table_info(?) ORDER BY cid",
   );

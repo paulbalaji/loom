@@ -187,6 +187,7 @@ pub const Api = struct {
         if (eq(path, "/sync/retry")) return sync.retry(self.db, alloc, body);
         if (eq(path, "/sync/page")) return sync.apply(self.db, alloc, body);
         if (eq(path, "/sync/state")) return sync.state(self.db, alloc, body);
+        if (eq(path, "/briefing/due")) return @import("briefing.zig").due(self.db, alloc, body);
         if (eq(path, "/briefing")) return @import("briefing.zig").briefing(self.db, alloc, body);
         if (eq(path, "/search")) return search(self.db, alloc, body);
         if (eq(path, "/identity")) return identity(self.db, alloc, body);

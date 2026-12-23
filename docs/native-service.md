@@ -4,7 +4,7 @@ Use synthetic data. The native service keeps a separate, readable SQLite archive
 
 ## Start
 
-On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schema 1 to 2 in one transaction. Older binaries cannot open schema 2. Run these commands from the checkout.
+On macOS or Linux install the [native prerequisites](native.md#reproduce) including SQLite 3.41 or later with FTS5. Before upgrading an existing installation, [back up](#backup-and-restore) the old archive with the new tools. First startup upgrades schema 1 or 2 to 3 in one transaction. Older binaries cannot open schema 3. Run these commands from the checkout.
 
 ```sh
 npm ci
@@ -32,6 +32,20 @@ Use `npm run loom:native -- source SOURCE_ID` with a hit's `source_id` to verify
 Import a UTF-8 file with `npm run loom:native -- import document ./sample.txt '{"key":"sample"}'`. The default key is the filename. Choose distinct keys for files with the same name. Shell history can retain command arguments.
 
 To erase every version of the example note, preview with `npm run loom:native -- forget note locker`. Check the version count before repeating the command with the returned `confirm` value as a final argument. A changed version set invalidates the preview. Erasure removes originals, versions, passages and index entries logically. Aliases are independent. Disk pages, journals and external copies may retain text. An explicit reimport can recreate the note.
+
+## Daily briefing
+
+The on-demand `briefing` command reads the latest versions. To opt in to scheduled output, keep this command running in a private terminal alongside the service.
+
+```sh
+npm run loom:native -- watch-briefing 08:00 Europe/London
+```
+
+It checks once a minute. After 08:00 local time it prints one JSON line with the day's cited events and dated notes, including tasks you record as notes. It catches up if started late on the same day. Stop with Ctrl+C. No background service is installed and nothing is sent externally. Terminal scrollback can retain the output.
+
+For a single check use `npm run loom:native -- briefing-due 08:00 Europe/London`. Both commands share one schedule per archive. Choose a single timezone. The client computes local midnights independently. A skipped time moves forward by the clock change and a repeated time uses its first occurrence. The service checks its own clock and stores only the last claimed window start. Concurrent checks, retries and restarts cannot claim that window again. Restoring a snapshot also restores its last claim.
+
+The claim commits before the client prints. If the connection drops at that point, or you need a correction after delivery, use `briefing` to read the day again. No missed days are replayed automatically.
 
 ## Backup and restore
 
@@ -131,6 +145,7 @@ Use a bearer token and JSON for POST bodies. Only search accepts the restricted 
 | POST `/sync/page`, `/sync/retry` | Commit a normalized page or retry one queued item. |
 | POST `/identity` | Maps 1 to 32 explicit `aliases` to an `entity`. ASCII case folding and the current mapping apply even to historical queries. |
 | POST `/briefing` | Requires `from` and `until`. Returns the first passage of up to 20 current sources in time order and a `more` flag. The CLI defaults to today in the local timezone and computes both midnights separately. |
+| POST `/briefing/due` | Claims a newer daily window when `at` is due and `until` has yet to pass. Accepts UTC `from`, `at` and `until`. Only a successful claim includes the briefing. |
 | POST `/forget` | Accepts `kind` and `key` for preview, plus `confirm` to delete. |
 
 Use UTC timestamps with whole seconds or milliseconds and a trailing Z. The event interval starts at `at` (default recording time). A supplied end requires an explicit start. Time filters include overlaps with the requested half-open window. `asOf` selects versions by recording time independently of event time.

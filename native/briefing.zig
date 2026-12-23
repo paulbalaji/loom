@@ -8,6 +8,35 @@ pub fn briefing(db: *Archive, alloc: std.mem.Allocator, body: []const u8) ![]con
     const until = try records.instant(alloc, window.until);
     if (std.mem.order(u8, from, until) != .lt) return error.InvalidInput;
 
+    return render(db, alloc, from, until);
+}
+
+/// One owner, one advancing schedule. Commit only the window start, never
+/// another copy of the contents. Live on-demand reads remain independent.
+pub fn due(db: *Archive, alloc: std.mem.Allocator, body: []const u8) ![]const u8 {
+    const request = try records.parse(struct { from: []const u8, until: []const u8, at: []const u8 }, alloc, body);
+    const from = try records.instant(alloc, request.from);
+    const until = try records.instant(alloc, request.until);
+    const at = try records.instant(alloc, request.at);
+    if (std.mem.order(u8, from, at) == .gt or std.mem.order(u8, at, until) != .lt) return error.InvalidInput;
+
+    try db.exec("BEGIN IMMEDIATE");
+    errdefer db.exec("ROLLBACK") catch {};
+    const claimed = try db.query(alloc,
+        \\INSERT INTO briefing_delivery(id,last_start)
+        \\SELECT 1,?1 WHERE ?2<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        \\ AND strftime('%Y-%m-%dT%H:%M:%fZ','now')<?3
+        \\ON CONFLICT(id) DO UPDATE SET last_start=excluded.last_start
+        \\ WHERE last_start<excluded.last_start RETURNING id
+    , &.{ from, at, until });
+    const response = if (claimed == null) "{\"ready\":false}" else try std.mem.concat(alloc, u8, &.{
+        "{\"ready\":true,\"briefing\":", try render(db, alloc, from, until), "}",
+    });
+    try db.exec("COMMIT");
+    return response;
+}
+
+fn render(db: *Archive, alloc: std.mem.Allocator, from: []const u8, until: []const u8) ![]const u8 {
     // Native chunks share their source's time span. Fetch one extra source to
     // report overflow without counting the entire window or exposing its text.
     return try db.query(alloc,

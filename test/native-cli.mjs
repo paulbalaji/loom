@@ -12,8 +12,28 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { dailyWindow } from "../scripts/native-briefing.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+test("scheduled times follow the local clock through both London clock changes", () => {
+  assert.deepEqual(dailyWindow("2026-03-29", "Europe/London", "01:30"), {
+    from: "2026-03-29T00:00:00.000Z",
+    at: "2026-03-29T01:30:00.000Z",
+    until: "2026-03-29T23:00:00.000Z",
+  });
+  assert.deepEqual(dailyWindow("2026-10-25", "Europe/London", "01:30"), {
+    from: "2026-10-24T23:00:00.000Z",
+    at: "2026-10-25T00:30:00.000Z",
+    until: "2026-10-26T00:00:00.000Z",
+  });
+  for (const invalid of ["10:60", "24:00", "8:44", "01:30:00", "09:30Z"]) {
+    assert.throws(
+      () => dailyWindow("2026-10-25", "Europe/London", invalid),
+      /HH:MM/,
+    );
+  }
+});
 
 test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "loom-cli-"));
@@ -91,6 +111,32 @@ test("isolated startup, native CLI, DST briefing and read-only MCP", async (t) =
     cli("search", "", JSON.stringify({ embedding })).hits[0].source_id,
     id,
   );
+  assert.throws(() => cli("briefing-due", "25:99", "UTC"), /HH:MM/);
+  // Keep today's window away from midnight, even on a UTC day boundary.
+  const hour = new Date().getUTCHours();
+  const zone = hour < 6 || hour > 17 ? "+12:00" : "UTC";
+  const watch = spawn(
+    process.execPath,
+    ["scripts/loom.mjs", "--native", "watch-briefing", "00:00", zone],
+    { env },
+  );
+  const finished = once(watch, "close");
+  const line = Promise.withResolvers();
+  let text = "";
+  watch.stdout.on("data", (data) => {
+    text += data;
+    if (text.includes("\n")) line.resolve(JSON.parse(text));
+  });
+  const deadline = setTimeout(() => watch.kill("SIGKILL"), 5000);
+  try {
+    const daily = await Promise.race([line.promise, finished.then(() => null)]);
+    assert.ok(daily?.items.some((row) => row.source_id === id));
+    assert.deepEqual(cli("briefing-due", "00:00", zone), { ready: false });
+  } finally {
+    clearTimeout(deadline);
+    watch.kill();
+    await finished;
+  }
   // The MCP process needs only the search credential.
   renameSync(join(dir, "owner.token"), join(dir, "unavailable"));
   const client = new Client({ name: "loom-test", version: "1" });

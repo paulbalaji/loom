@@ -26,6 +26,8 @@ async function run() {
       "index",
       "hybrid",
       "briefing",
+      "briefing-due",
+      "watch-briefing",
       "import",
       "remember",
       "search",
@@ -88,25 +90,21 @@ async function run() {
     }
   }
   switch (command) {
-    case "briefing": {
-      if (!native)
+    case "briefing":
+    case "briefing-due":
+    case "watch-briefing": {
+      if (!native || options !== undefined)
         throw new Error(
-          "Use npm run loom:native -- briefing [DATE] [TIMEZONE]",
+          "Use npm run loom:native -- briefing [DATE] [TIMEZONE] or watch-briefing HH:MM [TIMEZONE]",
         );
-      const { Temporal } = await import("@js-temporal/polyfill");
-      const zone = extra ?? Temporal.Now.timeZoneId();
-      const day = arg
-        ? Temporal.PlainDate.from(arg, { overflow: "reject" })
-        : Temporal.Now.plainDateISO(zone);
-      const start = (date) =>
-        date
-          .toZonedDateTime(zone)
-          .toInstant()
-          .toString({ smallestUnit: "millisecond" });
-      return api("/briefing", {
-        from: start(day),
-        until: start(day.add({ days: 1 })),
-      });
+      const { dailyWindow, watchBriefing } =
+        await import("./native-briefing.mjs");
+      if (command === "briefing")
+        return api("/briefing", dailyWindow(arg, extra));
+      if (!arg) throw new Error("Expected a daily time in HH:MM format");
+      if (command === "briefing-due")
+        return api("/briefing/due", dailyWindow(undefined, extra, arg));
+      return watchBriefing(api, arg, extra);
     }
     case "propose":
       return api("/claims", JSON.parse(arg));

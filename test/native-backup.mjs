@@ -95,32 +95,35 @@ test("restore recovers committed WAL history, citations and aliases without cred
   assert.equal((await recovered("/sources", note)).inserted, false);
 });
 
-test("version one snapshots reopen through the native schema upgrade", async (t) => {
-  const { service, restored, run } = fixture(t);
-  const api = await service.start();
-  const { id } = await api("/sources", note);
-  await service.crash();
-  const db = new DatabaseSync(service.file);
-  try {
-    db.exec(
-      "DROP TABLE embeddings; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; PRAGMA user_version=1",
-    );
-  } finally {
-    db.close();
-  }
-  run("create");
-  run("restore");
-  const recovered = await service.start({
-    LOOM_DB: join(restored, "archive.sqlite"),
+for (const version of [1, 2])
+  test(`version ${version} snapshots reopen through the native schema upgrade`, async (t) => {
+    const { service, restored, run } = fixture(t);
+    const api = await service.start();
+    const { id } = await api("/sources", note);
+    await service.crash();
+    const db = new DatabaseSync(service.file);
+    try {
+      db.exec("DROP TABLE briefing_delivery; PRAGMA user_version=2");
+      if (version === 1)
+        db.exec(
+          "DROP TABLE embeddings; DROP TABLE sync_deferred; DROP TABLE sync_state; DROP TABLE sync_exclusions; PRAGMA user_version=1",
+        );
+    } finally {
+      db.close();
+    }
+    run("create");
+    run("restore");
+    const recovered = await service.start({
+      LOOM_DB: join(restored, "archive.sqlite"),
+    });
+    assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
+    await recovered("/embeddings", {
+      source_id: id,
+      ordinal: 0,
+      model: "fixture",
+      vector: [1, 0],
+    });
   });
-  assert.equal((await recovered("/sources/" + id)).original.raw, note.raw);
-  await recovered("/embeddings", {
-    source_id: id,
-    ordinal: 0,
-    model: "fixture",
-    vector: [1, 0],
-  });
-});
 
 test("wrong key, altered or truncated bytes and Worker archives cannot publish a restore", async (t) => {
   const { service, restored, key, file, run } = fixture(t);

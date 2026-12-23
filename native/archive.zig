@@ -64,6 +64,13 @@ const schema_v2 =
     \\PRAGMA user_version=2;
 ;
 
+const schema_v3 =
+    \\CREATE TABLE briefing_delivery(
+    \\  id INTEGER PRIMARY KEY CHECK(id=1), last_start TEXT NOT NULL
+    \\);
+    \\PRAGMA user_version=3;
+;
+
 pub const Archive = struct {
     db: *Db,
 
@@ -89,18 +96,20 @@ pub const Archive = struct {
             \\SELECT CASE
             \\ WHEN application_id=0 AND user_version=0 AND page_count<=1
             \\   AND NOT EXISTS(SELECT 1 FROM sqlite_schema) THEN 'empty'
-            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2)
+            \\ WHEN application_id=0x4C4F4F4D AND user_version IN (1,2,3)
             \\   AND (SELECT count(*) FROM sqlite_schema WHERE name IN
             \\   ('sources','originals','passages','identities','fulltext','index_passage','forget_passage'))=7
             \\   AND (user_version=1 OR (SELECT count(*) FROM sqlite_schema WHERE type='table'
             \\      AND name IN ('sync_state','sync_exclusions','sync_deferred','embeddings'))=4)
+            \\   AND (user_version<3 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='briefing_delivery'))
             \\ THEN CAST(user_version AS TEXT) END
             \\FROM pragma_application_id, pragma_user_version, pragma_page_count, pragma_foreign_keys
             \\WHERE foreign_keys=1
         , &.{}) orelse return error.ForeignDatabase;
         defer alloc.free(state);
         if (std.mem.eql(u8, state, "empty")) try self.exec(schema);
-        if (!std.mem.eql(u8, state, "2")) try self.exec(schema_v2);
+        if (std.mem.eql(u8, state, "empty") or std.mem.eql(u8, state, "1")) try self.exec(schema_v2);
+        if (!std.mem.eql(u8, state, "3")) try self.exec(schema_v3);
         try self.exec("COMMIT");
         const journal = try self.query(alloc, "PRAGMA journal_mode=WAL", &.{}) orelse return error.Sqlite;
         defer alloc.free(journal);
@@ -306,7 +315,7 @@ test "reject unsafe filenames, foreign databases and unknown versions" {
     defer testing.allocator.free(path);
     var db = try Archive.open(path);
     defer db.close();
-    try db.exec("PRAGMA user_version=3");
+    try db.exec("PRAGMA user_version=4");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
     try db.exec("PRAGMA application_id=0; PRAGMA user_version=0");
     try testing.expectError(error.ForeignDatabase, Archive.open(path));
