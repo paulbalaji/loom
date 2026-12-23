@@ -76,6 +76,9 @@ async function tick(env: Env, scheduled = false) {
     // replace the result of a newer completed tick.
     await env.DB.prepare(
       `UPDATE tick_health SET
+         reminder_failures=reminder_failures+(?2 IS 'reminders'),
+         whatsapp_failures=whatsapp_failures+(?2 IS 'whatsapp'),
+         indexing_failures=indexing_failures+(?2 IS 'indexing'),
          cron_at=CASE WHEN ?3 THEN unixepoch() ELSE cron_at END,
          finished_at=CASE WHEN finished<?1 THEN unixepoch() ELSE finished_at END,
          failure=CASE WHEN finished<?1 THEN ?2 ELSE failure END,
@@ -107,7 +110,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
     if (path === "/ops") {
       const status = await env.DB.prepare(
         `SELECT q.*, max(0,unixepoch()-finished_at) AS tickAgeSeconds,
-           max(0,unixepoch()-cron_at) AS cronAgeSeconds, failure AS tickFailure
+           max(0,unixepoch()-cron_at) AS cronAgeSeconds, failure AS tickFailure,
+           reminder_failures AS reminderFailures, whatsapp_failures AS whatsappFailures,
+           indexing_failures AS indexingFailures
          FROM tick_health CROSS JOIN (${whatsAppOps}) q WHERE slot=1`,
       ).first();
       if (!status) throw new Failure(500, "Tick state unavailable");

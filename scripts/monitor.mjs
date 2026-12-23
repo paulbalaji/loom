@@ -14,6 +14,9 @@ const sample = z
     tickAgeSeconds: count.nullable(),
     cronAgeSeconds: count.nullable(),
     tickFailure: z.enum(["reminders", "whatsapp", "indexing"]).nullable(),
+    reminderFailures: count,
+    whatsappFailures: count,
+    indexingFailures: count,
   })
   .refine((s) => s.exhausted <= s.queued);
 
@@ -53,8 +56,24 @@ async function probe(cron) {
   }
 }
 
+function newFailures(last, current) {
+  const changes = {};
+  if (!last || !current) return changes;
+  for (const [stage, field] of [
+    ["reminders", "reminderFailures"],
+    ["whatsapp", "whatsappFailures"],
+    ["indexing", "indexingFailures"],
+  ]) {
+    const delta = current[field] - last[field];
+    if (delta < 0) return {}; // A fresh store starts a new baseline.
+    if (delta) changes[stage] = delta;
+  }
+  return changes;
+}
+
 export function monitor({ cron = false } = {}) {
   let previous;
+  let lastSample;
   return async () => {
     const start = performance.now();
     const report = await probe(cron);
@@ -62,14 +81,20 @@ export function monitor({ cron = false } = {}) {
     const key = errors.length
       ? [errors.join(","), metrics?.uncertain, metrics?.exhausted].join("/")
       : "";
-    if (key === previous) return;
-    const state = key ? "alert" : previous ? "cleared" : "ok";
+    const failuresSinceLastCheck = newFailures(lastSample, metrics);
+    if (metrics) lastSample = metrics;
+    const stages = Object.keys(failuresSinceLastCheck);
+    // Repeated failures in an already active stage stay quiet.
+    if (key === previous && stages.every((stage) => errors.includes(stage)))
+      return;
+    const state = key ? "alert" : previous === undefined ? "ok" : "cleared";
     previous = key;
     return {
       at: new Date().toISOString(),
       route,
       durationMs: Math.round(performance.now() - start),
       state,
+      ...(stages.length && { failuresSinceLastCheck }),
       ...report,
     };
   };

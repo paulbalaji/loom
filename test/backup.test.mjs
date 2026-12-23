@@ -145,6 +145,11 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
     assert.notEqual((await store.api("/ops")).cronAgeSeconds, null);
     await store.db
       .prepare(
+        "UPDATE tick_health SET reminder_failures=1, whatsapp_failures=2, indexing_failures=3",
+      )
+      .run();
+    await store.db
+      .prepare(
         "INSERT INTO whatsapp_jobs(message,account,id,body,expires) VALUES('pending','account','id','synthetic',unixepoch()+3600)",
       )
       .run();
@@ -267,6 +272,9 @@ test("offline restore preserves memory, sync exclusions and deferred items but r
     assert.equal(ops.tickAgeSeconds, null);
     assert.equal(ops.cronAgeSeconds, null);
     assert.equal(ops.tickFailure, null);
+    assert.equal(ops.reminderFailures, 0);
+    assert.equal(ops.whatsappFailures, 0);
+    assert.equal(ops.indexingFailures, 0);
     assert.deepEqual(
       await restored.api("/ack-reply", { id: originalApproval }),
       { acknowledged: false },

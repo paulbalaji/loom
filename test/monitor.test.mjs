@@ -11,6 +11,9 @@ const healthy = {
   tickAgeSeconds: 299,
   cronAgeSeconds: null,
   tickFailure: null,
+  reminderFailures: 2,
+  whatsappFailures: 3,
+  indexingFailures: 5,
 };
 
 test.beforeEach((t) => {
@@ -81,4 +84,47 @@ test("monitor distinguishes missed ticks, cron completions and failing stages", 
   data.tickFailure = null;
   assert.equal((await scheduled()).state, "cleared");
   assert.equal(await scheduled(), undefined);
+});
+
+test("monitor reports failures resolved between valid probes exactly once", async (t) => {
+  process.env.LOOM_TOKEN = "test";
+  const poll = monitor();
+  let data = { ...healthy };
+  t.mock.method(globalThis, "fetch", async () =>
+    data ? Response.json(data) : new Response(null, { status: 503 }),
+  );
+  const first = await poll();
+  assert.equal(first.state, "ok");
+  assert.equal(first.failuresSinceLastCheck, undefined);
+
+  data.indexingFailures++;
+  const resolved = await poll();
+  assert.equal(resolved.state, "cleared");
+  assert.deepEqual(resolved.errors, []);
+  assert.deepEqual(resolved.failuresSinceLastCheck, { indexing: 1 });
+  assert.equal(await poll(), undefined);
+
+  const last = data;
+  data = null;
+  assert.deepEqual((await poll()).errors, ["http"]);
+  data = { ...last, reminderFailures: 4, whatsappFailures: 4 };
+  assert.deepEqual((await poll()).failuresSinceLastCheck, {
+    reminders: 2,
+    whatsapp: 1,
+  });
+
+  // A reset invalidates the entire baseline, even counters that rose.
+  data = { ...healthy, reminderFailures: 5 };
+  assert.equal(await poll(), undefined);
+  data.indexingFailures++;
+  assert.deepEqual((await poll()).failuresSinceLastCheck, { indexing: 1 });
+  data.tickFailure = "indexing";
+  data.indexingFailures++;
+  assert.deepEqual((await poll()).errors, ["indexing"]);
+  data.indexingFailures++;
+  assert.equal(await poll(), undefined);
+  data.tickFailure = null;
+  const recovery = await poll();
+  assert.equal(recovery.state, "cleared");
+  assert.equal(recovery.failuresSinceLastCheck, undefined);
 });
