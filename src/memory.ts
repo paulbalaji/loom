@@ -24,11 +24,22 @@ export async function digest(data: string) {
 export async function ingest(env: Env, source: Source) {
   const blob = JSON.stringify(source);
   const id = await digest(blob);
+  const db = env.DB;
+  // Do not recreate an object while the owner is erasing a previous import.
+  const state = await db
+    .prepare(
+      `SELECT
+      EXISTS(SELECT 1 FROM pending_erases e, json_each(e.ids) WHERE value=?) AS pending,
+      (SELECT count(*) FROM passages WHERE source_id=?) AS indexed`,
+    )
+    .bind(id, id)
+    .first<{ pending: number; indexed: number }>();
+  if (state?.pending) throw new Failure(409, "Original pending deletion");
+  if (state?.indexed) return { id, inserted: false, passages: state.indexed };
   const chunks = await passages(source, now());
   const rows = JSON.stringify(chunks);
   if (new TextEncoder().encode(rows).length > 1_500_000)
     throw new Failure(413, "Split into smaller imports");
-  const db = env.DB;
   // Preserve the original envelope first. A retry uses the same object key.
   await env.ORIGINALS.put(id, blob, { onlyIf: { etagDoesNotMatch: "*" } });
   const recorded = now();

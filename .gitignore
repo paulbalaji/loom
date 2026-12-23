@@ -6,3 +6,5 @@ private/
 dist/
 .DS_Store
 *.log
+*.key
+*.loom

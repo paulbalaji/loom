@@ -1,0 +1,138 @@
+import { z } from "zod";
+import { digest } from "./memory";
+import { Failure, kind, label, type Env } from "./types";
+
+const request = z.strictObject({
+  kind,
+  key: label,
+  confirm: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+
+// Compare the same ordered snapshot again in the write itself. A new revision or
+// citation between preview and confirmation must never widen the owner's consent.
+const snapshot = `
+  WITH RECURSIVE versions AS (
+    SELECT id,recorded_at FROM sources WHERE kind=? AND source_key=? ORDER BY id
+  ), dependent(id) AS (
+    SELECT t.source_id FROM turns t
+    WHERE t.source_id IN (SELECT id FROM versions) OR EXISTS (
+      SELECT 1 FROM json_each(t.citations) c
+      WHERE json_extract(c.value,'$.source_id') IN (SELECT id FROM versions)
+    )
+    UNION
+    SELECT t.source_id FROM turns t, json_each(t.history_ids) h JOIN dependent d ON d.id=h.value
+  ), affected AS (
+    SELECT d.id AS source_id,r.state FROM dependent d LEFT JOIN replies r ON r.id=d.id
+    ORDER BY d.id
+  )
+  SELECT
+    (SELECT json_group_array(json_array(id,recorded_at)) FROM versions) AS versions,
+    (SELECT json_group_array(json_array(source_id,state)) FROM affected) AS turns
+`;
+
+function stale(): never {
+  throw new Failure(409, "Deletion changed. Preview again.");
+}
+
+export async function forget(env: Env, data: unknown) {
+  const { kind, key, confirm } = request.parse(data);
+  const target = await digest(JSON.stringify([kind, key]));
+  const db = env.DB;
+  const pending = await db
+    .prepare(
+      "SELECT confirmation, json_array_length(ids) AS versions FROM pending_erases WHERE target=?",
+    )
+    .bind(target)
+    .first<{ confirmation: string; versions: number }>();
+  if (pending) {
+    if (!confirm)
+      return {
+        kind,
+        key,
+        versions: pending.versions,
+        pending: true,
+        confirm: pending.confirmation,
+      };
+    if (confirm !== pending.confirmation) stale();
+  } else {
+    const view = await db
+      .prepare(snapshot)
+      .bind(kind, key)
+      .first<{ versions: string; turns: string }>();
+    if (!view) throw new Failure(500, "Preview unavailable");
+    const versions: [string, string][] = JSON.parse(view.versions);
+    const turns: [string, string | null][] = JSON.parse(view.turns);
+    if (!versions.length) throw new Failure(404, "Unknown source");
+    const confirmation = await digest(
+      JSON.stringify([target, versions, turns]),
+    );
+    if (!confirm)
+      return {
+        kind,
+        key,
+        versions: versions.length,
+        turns: turns.length,
+        replies: turns.filter(([, state]) => state !== null).length,
+        confirm: confirmation,
+      };
+    if (confirm !== confirmation) stale();
+    const receipt = await db
+      .prepare(
+        `
+      INSERT INTO pending_erases(target,confirmation,ids,turn_ids)
+      SELECT ?,?,?,? FROM (${snapshot}) WHERE versions=? AND turns=?
+      ON CONFLICT(target) DO NOTHING RETURNING target
+    `,
+      )
+      .bind(
+        target,
+        confirm,
+        JSON.stringify(versions.map(([id]) => id)),
+        JSON.stringify(turns.map(([id]) => id)),
+        kind,
+        key,
+        view.versions,
+        view.turns,
+      )
+      .first();
+    if (!receipt) stale();
+  }
+
+  // Only one request can delete these R2 keys at a time. A crash releases
+  // the claim after five minutes. Ordinary failures allow immediate retry.
+  const claim = await db
+    .prepare(
+      `
+    UPDATE pending_erases SET claimed_until=unixepoch()+300
+    WHERE target=? AND confirmation=? AND claimed_until<=unixepoch()
+    RETURNING ids, claimed_until
+  `,
+    )
+    .bind(target, confirm)
+    .first<{ ids: string; claimed_until: number }>();
+  if (!claim)
+    throw new Failure(409, "Deletion already claimed. Preview again.");
+  const ids: string[] = JSON.parse(claim.ids);
+  const guard = " WHERE target=? AND confirmation=? AND claimed_until=?";
+  try {
+    for (let i = 0; i < ids.length; i += 1000)
+      await env.ORIGINALS.delete(ids.slice(i, i + 1000));
+  } catch {
+    await db
+      .prepare("UPDATE pending_erases SET claimed_until=0" + guard)
+      .bind(target, confirm, claim.claimed_until)
+      .run();
+    throw new Failure(
+      503,
+      "Original cleanup pending. Retry the same confirmation.",
+    );
+  }
+  await db
+    .prepare("DELETE FROM pending_erases" + guard)
+    .bind(target, confirm, claim.claimed_until)
+    .run();
+  return { deleted: true, versions: ids.length };
+}

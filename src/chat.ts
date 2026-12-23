@@ -9,14 +9,24 @@ export async function converse(
 ) {
   const thread = incoming ? "wa:" + incoming.recipient : "api:" + chat.thread;
   const context = await search(env, { q: chat.message, limit: 5 });
-  const history = await env.DB.prepare(
-    "SELECT question,answer FROM turns WHERE thread=? ORDER BY created DESC,rowid DESC LIMIT 4",
-  )
-    .bind(thread)
-    .all();
+  const history =
+    chat.provider === "extract"
+      ? []
+      : (
+          await env.DB.prepare(
+            "SELECT source_id,question,answer FROM turns WHERE thread=? ORDER BY created DESC,rowid DESC LIMIT 4",
+          )
+            .bind(thread)
+            .all<{ source_id: string; question: string; answer: string }>()
+        ).results.reverse();
   let body: string;
   try {
-    body = await answer(env, chat, context.hits, history.results.reverse());
+    body = await answer(
+      env,
+      chat,
+      context.hits,
+      history.map(({ question, answer }) => ({ question, answer })),
+    );
   } catch (error) {
     if (error instanceof Failure) throw error;
     throw new Failure(502, "Model unavailable");
@@ -35,7 +45,7 @@ export async function converse(
   }));
   const statements = [
     env.DB.prepare(
-      "INSERT INTO turns VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
+      "INSERT INTO turns(source_id,thread,question,answer,provider,citations,created,history_ids) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
     ).bind(
       id,
       thread,
@@ -44,6 +54,7 @@ export async function converse(
       chat.provider,
       JSON.stringify(citations),
       now(),
+      JSON.stringify(history.map((h) => h.source_id)),
     ),
   ];
   if (incoming) {

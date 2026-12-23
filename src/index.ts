@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { converse } from "./chat";
+import { forget } from "./forget";
 import { indexBatch, ingest, now, original, search } from "./memory";
 import {
   chatInput,
@@ -92,6 +93,8 @@ async function route(req: Request, env: Env) {
   switch (path) {
     case "/sources":
       return json(await ingest(env, input.parse(data)));
+    case "/forget":
+      return json(await forget(env, data));
     case "/search":
       return json(await search(env, searchInput.parse(data)));
     case "/chat":

@@ -4,7 +4,7 @@
 
 Loom is a single-owner memory service for personal records. Import an original once, search it by text, person or time, and follow a citation back to the exact version that supplied it. Chat models and interfaces can change without rebuilding the archive.
 
-**Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Backup, deletion and recovery are [open work](https://github.com/paulbalaji/loom/issues/1).
+**Local prototype. Use synthetic data while testing.** The default setup runs a Cloudflare Worker, D1 and R2 on your machine. It needs no cloud account or model. The local files contain readable personal information. Review [backup and recovery](docs/backup.md) and [source deletion](docs/forget.md) before importing records.
 
 ## Try it
 
@@ -48,6 +48,12 @@ Use a stable, unique key within each kind. File imports default to the basename.
 
 Search combines optional `q`, `entity`, `kind`, `from` (inclusive), `until` (exclusive), `asOf` and `limit` (1 to 20). Event times use ISO 8601 with a zone. `asOf` selects the version visible at an earlier ingestion time. Identity mappings apply at query time, including to historical searches. Only link aliases you have confirmed.
 
+## Backup and deletion
+
+Stop all writers before creating an [encrypted offline backup](docs/backup.md). Test the restore in a fresh checkout. The archive excludes credentials and cached embeddings. Local working data is still readable on disk.
+
+To preview deleting all revisions of the example note and its dependent answers, run `npm run loom -- forget note ticket`. Review the counts before repeating with the returned confirmation. Independent questions and backups remain. See [deletion scope and retries](docs/forget.md).
+
 ## Chat and semantic search
 
 The default `extract` provider works offline. Owner messages become searchable across threads. Answers are stored separately with their supporting passage references. Threads select recent conversation history and share the same memory. Review generated answers against the citations.
@@ -76,6 +82,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | --- | --- |
 | POST /sources | `{kind,key,raw,...metadata}` |
 | GET /sources/:id | Original and version metadata |
+| POST /forget | Preview with `{kind,key}`, confirm with `{kind,key,confirm}` |
 | POST /search | Search fields above, or `{}` for recent passages |
 | POST /chat | `{message,thread?,provider?}` |
 | POST /identity | `{entity,aliases}` |
@@ -88,7 +95,7 @@ For MCP, configure a trusted stdio client with command `node` and argument `/abs
 
 ## Development
 
-Run `npm run check`, `npm test` and `npm run build`. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
+Run `npm run check`, `npm test` and `npm run build`. See the [retrieval evaluation](docs/retrieval.md) for the optional local embedding comparison. Tests use Miniflare with real local D1 and R2 bindings, synthetic data and intercepted provider requests. Build runs a Wrangler dry run. No deploy step is configured.
 
 The public [website](website/public/) is a separate static deployment. Preview it with `npx wrangler dev --local --config website/wrangler.jsonc`. Only the files under `website/public/` are served. The site has no backend bindings.
 

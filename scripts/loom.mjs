@@ -32,6 +32,8 @@ async function run() {
       return api("/search", { q: arg, ...JSON.parse(extra ?? "{}") });
     case "source":
       return api("/sources/" + arg);
+    case "forget":
+      return api("/forget", { kind: arg, key: extra, confirm: options });
     case "identity":
       return api("/identity", { entity: arg, aliases: process.argv.slice(4) });
     case "remind":
@@ -62,7 +64,7 @@ async function run() {
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, identity, remind, inbox, ack, approve, watch or tick",
+        "Use import, remember, ask, search, source, forget, identity, remind, inbox, ack, approve, watch or tick",
       );
   }
 }

@@ -1,0 +1,38 @@
+# Local backup and recovery
+
+Use Node 24 or newer and the same repository revision on both machines. Run commands from the repository root. The local Worker, watchers and any other writers must be stopped throughout the export or restore. D1 and R2 cannot take a shared snapshot while writes continue.
+
+## Create
+
+Apply current local migrations with `npm run setup` before backing up an older checkout. Choose a private key location outside the repository and a separate destination for the archive. Create the key once. The commands refuse to overwrite files.
+
+```sh
+export LOOM_BACKUP_KEY_FILE="$HOME/.loom-backup.key"
+node scripts/backup.mjs key "$LOOM_BACKUP_KEY_FILE"
+node scripts/backup.mjs create /path/to/backup.loom
+```
+
+Protect the key and keep a recoverable copy separate from the archive. Anyone with both can read the archive. Losing the key makes recovery impossible. The key is 32 random bytes. Version 1 uses [Node's AES-256-GCM](https://nodejs.org/docs/latest-v24.x/api/crypto.html#class-cipheriv) with a fresh 12-byte nonce, an authenticated version header and a 16-byte tag. Both files request owner-only permissions.
+
+## Restore
+
+Use a fresh checkout with no `.wrangler/state`. Install dependencies but wait to run setup until after restoring.
+
+```sh
+npm ci
+export LOOM_BACKUP_KEY_FILE="/path/to/recovered.key"
+node scripts/backup.mjs restore /path/to/backup.loom
+npm run setup
+npm run dev
+```
+
+The command authenticates the archive before writing data. It applies local migrations in a temporary directory, imports the records, checks original digests and citation targets, then moves the verified state into place. An interrupted restore can leave readable files under `.wrangler/restore-*`. Inspect and remove only that interrupted restore's directory before retrying.
+
+From another terminal, search for a known passage and use `npm run loom -- source <source_id>` to compare the original. Check `npm run loom -- inbox`. A restored reminder may reappear. Unsent replies require manual reconciliation because a message might have been sent after the backup. New local credentials come from setup. Reconfigure optional integrations separately.
+
+## Scope and retention
+
+- The encrypted JSON snapshot includes all indexed source revisions, referenced R2 originals, passages, aliases, conversation history, citations, reminders and reply records. Export fails on pending erasures, damaged originals or broken citation targets.
+- Restore rebuilds full-text search from the preserved passages. Cached vectors, credentials and unreferenced objects are excluded. With a local embedding model configured, run `npm run loom -- tick` until zero passages are indexed.
+- The archive is held in memory. This prototype targets small local archives and does not back up a deployed Cloudflare account. Local state stays readable on disk.
+- Archives remain until you delete them. Deleting a source from Loom leaves older backups intact. Retire affected copies or repeat deletion after restoring them. Keep independent originals and test a restore before relying on a backup.
