@@ -18,6 +18,13 @@ test("only the owner can read aggregate Worker status", async (t) => {
   await api("/ops", undefined, 401, reader);
   await api("/ops", undefined, 401, "invalid");
   await api("/ops", {}, 404);
+  await api("/ops/indexing", undefined, 401, reader);
+  await api("/ops/indexing", undefined, 401, "invalid");
+  await api("/ops/indexing", {}, 404);
+  assert.deepEqual(await api("/ops/indexing"), {
+    pending: null,
+    batches: null,
+  });
   assert.deepEqual(await api("/ops"), {
     queued: 0,
     exhausted: 0,
