@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -13,6 +13,7 @@ import {
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { questionCommand } from "../scripts/native-ask.mjs";
 import { archive, identity, note, owner, reader } from "./service-fixture.mjs";
 
 const cli = resolve("scripts/native-backup.mjs");
@@ -296,6 +297,63 @@ test("version 8 reminders upgrade without inventing calendar links", async (t) =
 });
 
 const calendar = { provider: "calendar", account: "synthetic@example.test" };
+
+test("reapplying a calendar erasure after restore clears linked data and blocks resync", async (t) => {
+  const { service, restored, run } = fixture(t);
+  const api = await service.start();
+  const event = { key: "ferry", raw: "Board the ferry", at: overdue.due };
+  const page = { ...calendar, items: [event] };
+  const first = await api("/sync/page", page);
+  const [hit] = (await api("/search", {})).hits;
+  const target = { kind: hit.kind, key: hit.source_key };
+  const id = "depart";
+  await api("/reminders/event", { id, source_id: hit.source_id, minutes: 0 });
+  await api("/reminders", overdue);
+  const thread = "travel";
+  const turn = await questionCommand(api, ["chat", thread, "ferry"]);
+  assert.equal(turn.citations[0].source_id, hit.source_id);
+  const { checkpoint } = await api("/sync/page", {
+    ...calendar,
+    expected: first.checkpoint,
+    items: [],
+    deferred: [{ key: event.key, reason: "unreadable" }],
+  });
+  run("create");
+  const { confirm } = await api("/forget", target);
+  assert.equal((await api("/forget", { ...target, confirm })).deleted, true);
+  await service.crash();
+
+  run("restore");
+  const recovered = await service.start({
+    LOOM_DB: join(restored, "archive.sqlite"),
+  });
+  const inbox = { items: [{ ...overdue, ready: true }], next: null };
+  assert.deepEqual(await recovered("/inbox", {}), inbox);
+  assert.equal(
+    (await recovered("/threads/history", { thread })).calendar_pending,
+    true,
+  );
+  assert.equal((await recovered("/reminders/changes", {})).items[0].id, id);
+  const preview = await recovered("/forget", target);
+  assert.equal(preview.deferred, true);
+  assert.equal(preview.reminders, 1);
+  assert.equal(preview.turns, 1);
+  const erased = await recovered("/forget", {
+    ...target,
+    confirm: preview.confirm,
+  });
+  assert.equal(erased.deleted, true);
+
+  const next = await recovered("/sync/page", { ...page, expected: checkpoint });
+  assert.equal(next.excluded, 1);
+  assert.deepEqual((await recovered("/sync/deferred", calendar)).items, []);
+  await recovered("/sources/" + hit.source_id, undefined, 404);
+  await recovered("/reminders/status", { id }, 404);
+  await recovered("/threads/evidence", { thread, turnId: turn.id }, 404);
+  assert.deepEqual((await recovered("/threads/history", { thread })).turns, []);
+  assert.deepEqual((await recovered("/reminders/changes", {})).items, []);
+  assert.deepEqual(await recovered("/inbox", {}), inbox);
+});
 
 async function scheduleFerry(api) {
   const event = {
@@ -669,6 +727,97 @@ test("create refuses damaged originals, missing FTS rows, unknown schemas and pu
   chmodSync(service.file, 0o644);
   assert.match(run("create", 1), /private/);
   assert.equal(existsSync(file), false);
+});
+
+test("backup verifies saved citations against each turn's own inputs", async (t) => {
+  const { service, file, run } = fixture(t);
+  const api = await service.start();
+  const { id } = await api("/sources", note);
+  const other = await api("/sources", {
+    kind: "note",
+    key: "other",
+    raw: "Wait at Elm Dock.",
+  });
+  const [hit] = (await api("/search", { q: "Cedar" })).hits;
+  const citation = { source_id: id, ordinal: 0, quote: note.title };
+  const { id: turn } = await api("/threads/append", {
+    thread: "trip",
+    head: 0,
+    question: "Cedar",
+    answer: note.title,
+    model: "fixture",
+    status: "answered",
+    inputs: [hit.id],
+    citations: [citation],
+  });
+  const excerpts = await questionCommand(api, ["chat", "places", "at"]);
+  assert.equal(excerpts.citations.length, 2);
+  const empty = await questionCommand(api, ["chat", "missing", "asparagus"]);
+  await service.crash();
+  const db = new DatabaseSync(service.file);
+  try {
+    const write = db.prepare("UPDATE turns SET citations=? WHERE id=?");
+    for (const bad of [
+      [],
+      [{ ...citation, ordinal: 1 }],
+      [{ ...citation, source_id: other.id, quote: "Elm Dock" }],
+      [{ ...citation, quote: "Missing title" }],
+      [{ ...citation, quote: " " }],
+      [{ ...citation, quote: null }],
+    ]) {
+      write.run(JSON.stringify(bad), turn);
+      assert.match(run("create", 1), /citation/);
+      assert.equal(existsSync(file), false);
+    }
+    write.run(JSON.stringify([citation]), turn);
+    write.run(JSON.stringify(excerpts.citations.toReversed()), excerpts.id);
+    assert.match(run("create", 1), /citation/);
+    write.run(JSON.stringify(excerpts.citations), excerpts.id);
+    write.run(JSON.stringify([citation]), empty.id);
+    assert.match(run("create", 1), /citation/);
+    write.run("[]", empty.id);
+  } finally {
+    db.close();
+  }
+  run("create");
+  run("restore");
+});
+
+test("restore discards an authenticated snapshot with a broken citation", async (t) => {
+  const { service, restored, file, key, run } = fixture(t);
+  const api = await service.start();
+  await api("/sources", note);
+  const turn = await questionCommand(api, ["chat", "travel", "Cedar"]);
+  assert.equal(turn.citations.length, 1);
+  await service.crash();
+
+  // Reproduce an older writer that did not validate the saved citations.
+  const db = new DatabaseSync(service.file);
+  try {
+    db.exec("UPDATE turns SET citations=json_set(citations,'$[0].ordinal',1)");
+    const header = Buffer.from("LOOM-NATIVE\x01");
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", readFileSync(key), nonce);
+    cipher.setAAD(header);
+    writeFileSync(
+      file,
+      Buffer.concat([
+        header,
+        nonce,
+        cipher.update(db.serialize()),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]),
+      { mode: 0o600 },
+    );
+  } finally {
+    db.close();
+  }
+  assert.match(run("restore", 1), /Missing citation input/);
+  assert.equal(existsSync(restored), false);
+  assert.ok(
+    !readdirSync(service.cwd).some((name) => name.startsWith(".loom-restore-")),
+  );
 });
 
 test("create refuses a snapshot missing a conversation invalidation trigger", async (t) => {

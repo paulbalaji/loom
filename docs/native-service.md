@@ -212,6 +212,22 @@ Set the same `LOOM_NATIVE_DIR` in a second terminal and verify a known search, o
 
 A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings. It preserves SQLite pages, including possible residue from deleted records. Backups made before erasure can reintroduce earlier records and lack later exclusions. Retire old copies according to your retention needs. Restoring an old copy requires reviewing deletions before resuming imports.
 
+Backup and restore check each saved citation against the passages retained for that turn. Extracted passages must still be in order. Generated answers must quote the recorded title or body literally. An invalid citation stops publication of the backup or restored directory. Keep the original archive and try another known-good snapshot if recovery fails. These checks cannot determine whether a quote answers the question.
+
+### Rehearse native recovery
+
+Run `npm run build:service` and then `node scripts/bench-native-recovery.mjs`. The [drill](../scripts/bench-native-recovery.mjs) creates a disposable archive and key in separate temporary directories. It writes 10,000 single-passage notes, saves a cited answer and a due reminder, erases one additional synthetic Gmail item and stops the service abruptly. Each round backs up the stopped archive and restores it into a new directory.
+
+All three runs on a 48 GiB M5 Pro met the [local target](https://github.com/paulbalaji/loom/issues/79) of a successful search within 30 seconds with zero loss from the committed snapshot. The backup was 9,560,104 bytes. Times after backup are cumulative from invoking restore, including process startup. Verification checks all receipt IDs and passage bodies, a known original, saved history and evidence, the inbox and exclusion of the erased item during replay.
+
+| Round | Backup (ms) | Restore command (ms) | Through first search (ms) | Through verification (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 87.447 | 83.885 | 89.529 | 103.882 |
+| 2 | 85.346 | 82.922 | 87.118 | 100.420 |
+| 3 | 85.447 | 84.367 | 88.503 | 101.338 |
+
+[Raw results](benchmarks/native-recovery.json) used revision `681d390`, macOS 27.3, Node 26.15.1, Zig 0.17.1 ReleaseSafe and SQLite 3.54.1. This small same-machine trial used one saved turn and warm local storage. For a deployment, repeat with representative record sizes, conversation history, vectors, a separately recovered key and the intended replacement host. Include key retrieval and backup transfer in the recovery budget. Reapply any later erasures before restarting imports or reminder delivery.
+
 ## Read-only questions
 
 `npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions by default. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.

@@ -55,6 +55,28 @@ Both checkpoints gave the incomplete coat answer. On three other controls Qwen4 
 
 oMLX automatically memory-mapped Qwen4's PLE table from SSD to stay under its memory ceiling. The [Layr-Labs engine](https://github.com/Layr-Labs/mlxfast-qwen4-35b-a3b-engine) targets a 128 GB M5 Max with a different checkpoint (`Qwen4-35B-A3B-oQ4e-mtp`) and measures token processing in Swift. We didn't run it. These timings measure Loom over HTTP on one Mac without a helper GPU.
 
+## Does the quotation answer the question?
+
+Keep the current reviewer. The [candidate from the Qwen4 experiment](https://github.com/paulbalaji/loom/issues/78) helped Qwen3.5 slightly but accepted more incomplete replies on Gemma. It lost six previously accepted correct replies on Gemma and recovered five. For example, the candidate rejected a valid denial about a tram pass in all three rounds.
+
+| Three rounds | Qwen3.5 9B current | Qwen3.5 9B candidate | Gemma 4 E4B current | Gemma 4 E4B candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Correct accepts / 36 complete | 33 | 35 | 30 | 29 |
+| Rejected / 36 complete | 3 | 1 | 0 | 6 |
+| Invalid / 36 complete | 0 | 0 | 6 | 1 |
+| Incorrect accepts / 36 incomplete | 9 | 8 | 13 | 15 |
+| Rejected / 36 incomplete | 27 | 28 | 10 | 15 |
+| Invalid / 36 incomplete | 0 | 0 | 13 | 6 |
+
+The [12 new pairs](../test/answer-completeness.mjs) hold the answer and evidence constant. Only the question changes. For example, a booking for eight tables establishes the number of tables but leaves the seat count unknown. The [harness](../scripts/bench-completeness.mjs) runs both reviewers on identical inputs without giving them the labels. It alternates order by pair and round. Invalid verdicts count separately from deliberate rejections. All 288 requests completed. These [paired decisions](benchmarks/completeness.jsonl) measure review in isolation on repeated synthetic cases. They cannot predict how often retrieval or generation supplies an incomplete draft.
+
+To repeat the trial, warm each model separately on the oMLX setup below. Use the Qwen3.5 checkpoint listed below and `mlx-community/gemma-4-E4B-it-4bit` at `475b9088d29754a3379866cf5aeb6b41acd313c2`. The frozen cases and prompts are in commit `2f45e44`.
+
+```sh
+node scripts/bench-completeness.mjs omlx+Qwen3.5-9B-4bit
+node scripts/bench-completeness.mjs omlx+gemma-4-E4B-it-4bit
+```
+
 ## Reproduce the local runs
 
 The [harness](../scripts/bench-local-model.mjs) uses the same [questions](../test/answer-fixture.mjs) and [scorer](../test/answer-metrics.mjs) as the answer evaluation. Each invocation creates a disposable Zig archive, replaces one record (after indexing in hybrid mode), warms up once, then issues 14 sequential native chat requests in separate threads. Every request checks its ordered search hits against a separate lookup. Hybrid runs require active embeddings. Stale inputs and stale citations fail the run. Transport failures stop the run and leave completed trial lines on stdout. Keep incomplete runs separate.

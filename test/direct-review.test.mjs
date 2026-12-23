@@ -1,7 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compare, decide } from "../scripts/bench-direct.mjs";
+import { propose } from "../src/models.ts";
+import { cases as completeness } from "./answer-completeness.mjs";
 import { cases } from "./direct-fixture.mjs";
+
+test("complete and incomplete replies pass the same proposal checks", async (t) => {
+  assert.equal(completeness.length, 24);
+  assert.equal(new Set(completeness.map(({ id }) => id)).size, 24);
+  let reply;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ message: { content: JSON.stringify(reply) } }),
+  );
+  for (let i = 0; i < completeness.length; i += 2) {
+    const pair = completeness.slice(i, i + 2);
+    assert.deepEqual(
+      pair.map(({ good }) => good),
+      [true, false],
+    );
+    const { question, ...fixed } = pair[0].input;
+    assert.notEqual(question, pair[1].input.question);
+    assert.deepEqual(pair[1].input, {
+      question: pair[1].input.question,
+      ...fixed,
+    });
+    reply = { answer: fixed.answer, support: fixed.support };
+    for (const { input } of pair) {
+      const draft = await propose(
+        { OLLAMA_CHAT_MODEL: "mock" },
+        { provider: "ollama", message: input.question },
+        fixed.evidence,
+        [],
+      );
+      assert.equal(draft.status, "proposed");
+      assert.deepEqual(draft.input, input);
+    }
+  }
+});
 
 test("each near miss changes just one passage for the same question", () => {
   assert.equal(cases.length, 16);

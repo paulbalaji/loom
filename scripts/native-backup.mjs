@@ -53,6 +53,50 @@ function readKey() {
   }
 }
 
+// SQLite foreign keys protect turn_inputs, but the citations inside a turn
+// are JSON. Check them against the saved inputs, never a new search.
+function verifyCitations(db) {
+  const inputs = db.prepare(
+    `SELECT i.position,p.source_id,p.ordinal,p.title,p.body
+     FROM turn_inputs i JOIN passages p ON p.id=i.passage_id
+     WHERE i.turn_id=? ORDER BY i.position LIMIT 6`,
+  );
+  for (const turn of db
+    .prepare("SELECT id,status,citations FROM turns")
+    .iterate()) {
+    const citations = JSON.parse(turn.citations);
+    const hits = inputs.all(turn.id);
+    if (
+      !Array.isArray(citations) ||
+      citations.length > 5 ||
+      hits.length > 5 ||
+      hits.some((hit, i) => hit.position !== i) ||
+      (turn.status === "insufficient") !== (citations.length === 0) ||
+      (turn.status === "excerpts" && citations.length !== hits.length)
+    )
+      throw new BackupError("Damaged turn citations.");
+    for (const [i, citation] of citations.entries()) {
+      const hit = hits.find(
+        (h) =>
+          h.source_id === citation?.source_id && h.ordinal === citation.ordinal,
+      );
+      if (!hit) throw new BackupError("Missing citation input.");
+      const { quote } = citation;
+      if (turn.status === "excerpts") {
+        if (hit.position !== i || quote != null)
+          throw new BackupError("Damaged excerpt citation.");
+      } else if (
+        typeof quote !== "string" ||
+        !/[^ \t\n\r]/.test(quote) ||
+        quote.includes("\0") ||
+        Buffer.byteLength(quote) > 4800 ||
+        (!hit.title.includes(quote) && !hit.body.includes(quote))
+      )
+        throw new BackupError("Damaged citation quote.");
+    }
+  }
+}
+
 function verify(db) {
   const version = db.prepare("PRAGMA user_version").get().user_version;
   if (
@@ -159,6 +203,7 @@ function verify(db) {
   )
     throw new BackupError("Native integrity check failed.");
 
+  if (version >= 5) verifyCitations(db);
   if (version >= 8) {
     for (const { body, body_digest, review_token } of db
       .prepare(
