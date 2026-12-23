@@ -18,6 +18,13 @@ extern fn sqlite3_column_text(*Statement, c_int) ?[*]const u8;
 extern fn sqlite3_column_bytes(*Statement, c_int) c_int;
 extern fn sqlite3_changes(*Db) c_int;
 
+const sqlite_busy = 5;
+
+fn check(rc: c_int) !void {
+    if (rc == sqlite_busy) return error.Busy;
+    if (rc != 0) return error.Sqlite;
+}
+
 const schema =
     \\PRAGMA application_id=0x4C4F4F4D;
     \\PRAGMA user_version=1;
@@ -233,7 +240,7 @@ pub const Archive = struct {
     }
 
     pub fn exec(self: *Archive, sql: [:0]const u8) !void {
-        if (sqlite3_exec(self.db, sql.ptr, null, null, null) != 0) return error.Sqlite;
+        try check(sqlite3_exec(self.db, sql.ptr, null, null, null));
     }
 
     pub fn run(self: *Archive, sql: [:0]const u8, args: []const []const u8) !void {
@@ -248,7 +255,7 @@ pub const Archive = struct {
     fn execute(self: *Archive, alloc: ?Allocator, sql: [:0]const u8, args: []const []const u8) !?[]const u8 {
         var prepared: ?*Statement = null;
         var tail: [*:0]const u8 = undefined;
-        if (sqlite3_prepare_v2(self.db, sql.ptr, -1, &prepared, &tail) != 0) return error.Sqlite;
+        try check(sqlite3_prepare_v2(self.db, sql.ptr, -1, &prepared, &tail));
         const stmt = prepared orelse return error.Sqlite;
         defer _ = sqlite3_finalize(stmt);
         if (std.mem.trim(u8, std.mem.span(tail), " \n\r\t").len != 0 or
@@ -272,6 +279,7 @@ pub const Archive = struct {
                 first = false;
             },
             101 => return result, // SQLITE_DONE
+            sqlite_busy => return error.Busy,
             else => return error.Sqlite,
         };
     }

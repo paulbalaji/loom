@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { archive, reader } from "./service-fixture.mjs";
 
@@ -14,6 +15,26 @@ const due = { ...window, at: utc(-1) };
 const path = "/briefing/due";
 const quiet = { ready: false };
 const empty = { ready: true, briefing: { items: [], more: false } };
+
+test("an external writer cannot consume a briefing claim or stall archive reads", async (t) => {
+  const service = archive(t);
+  const api = await service.start();
+  const writer = new DatabaseSync(service.file);
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    const busy = { error: "Service Unavailable" };
+    assert.deepEqual(await api(path, due, 503), busy);
+    const note = { kind: "note", key: "route", at: utc(1), raw: "Cedar Pier" };
+    assert.deepEqual(await api("/sources", note, 503), busy);
+    assert.deepEqual(await api("/ack", { id: "missing" }, 503), busy);
+    assert.deepEqual(await api("/briefing", window), empty.briefing);
+    writer.exec("ROLLBACK");
+  } finally {
+    writer.close();
+  }
+  assert.deepEqual(await api(path, due), empty);
+  assert.deepEqual(await api(path, due), quiet);
+});
 
 test("unauthorized, invalid, early and expired checks cannot claim an empty briefing", async (t) => {
   const api = await archive(t).start();

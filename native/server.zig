@@ -100,13 +100,29 @@ const Service = struct {
     fn handle(self: *Service, io: Io, stream: Io.net.Stream) Io.Cancelable!void {
         defer self.slots.post(io);
         defer stream.close(io);
-        var deadline = io.concurrent(expire, .{ io, stream }) catch return;
-        defer deadline.cancel(io);
-        connection(io, stream, self) catch return;
+        const deadline = Io.Clock.Timestamp.fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(3) });
+        var timer = io.concurrent(expire, .{ io, stream, deadline }) catch return;
+        defer timer.cancel(io);
+        connection(io, stream, self, deadline) catch return;
     }
 };
 
-fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
+fn lockDatabase(io: Io, mutex: *Io.Mutex, deadline: Io.Clock.Timestamp) !void {
+    try mutex.lock(io);
+    errdefer mutex.unlock(io);
+    // Socket shutdown doesn't cancel requests queued behind another transaction.
+    if (deadline.compare(.lte, .now(io, .awake))) return error.Expired;
+}
+
+test "expired requests release the archive lock without entering the API" {
+    const io = std.testing.io;
+    var mutex: Io.Mutex = .init;
+    try std.testing.expectError(error.Expired, lockDatabase(io, &mutex, .now(io, .awake)));
+    try std.testing.expect(mutex.tryLock());
+    mutex.unlock(io);
+}
+
+fn connection(io: Io, stream: Io.net.Stream, service: *Service, deadline: Io.Clock.Timestamp) !void {
     var input: [16 * 1024]u8 = undefined;
     var output: [4096]u8 = undefined;
     var reader = stream.reader(io, &input);
@@ -168,7 +184,7 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
     // Browsers preconnect before sending requests. Bound socket concurrency,
     // but serialize transactions on the single archive connection.
     const result: anyerror![]const u8 = result: {
-        try service.database.lock(io);
+        try lockDatabase(io, &service.database, deadline);
         defer service.database.unlock(io);
         break :result service.api.handle(allocator, method, path, body);
     };
@@ -177,19 +193,22 @@ fn connection(io: Io, stream: Io.net.Stream, service: *Service) !void {
         error.NotFound => .not_found,
         error.Conflict => .conflict,
         error.TooLarge => .payload_too_large,
+        error.Busy => .service_unavailable,
         else => .internal_server_error,
     });
     return respond(&request, .ok, json, access == .manage);
 }
 
-fn expire(io: Io, stream: Io.net.Stream) void {
-    io.sleep(.fromSeconds(3), .awake) catch return;
+fn expire(io: Io, stream: Io.net.Stream, deadline: Io.Clock.Timestamp) void {
+    deadline.wait(io) catch return;
     stream.shutdown(io, .both) catch {};
 }
 
 pub fn serve(io: Io, port: u16, owner: []const u8, read_token: ?[]const u8, manager: ?[]const u8, workspace: bool, context: *const Api) !void {
     if (owner.len < 32) return error.InvalidToken;
     if (read_token) |token| if (token.len < 32 or matches(token, owner)) return error.InvalidToken;
+    // Startup may wait for migrations. HTTP writes must not queue behind another process.
+    try context.db.exec("PRAGMA busy_timeout=0");
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
