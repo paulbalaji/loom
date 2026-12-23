@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { archive } from "./service-fixture.mjs";
+import { questionCommand } from "../scripts/native-ask.mjs";
 
 const thread = "travel";
 const history = (api) => api("/threads/history", { thread });
@@ -94,6 +95,76 @@ test("replay checks every resolved input while retaining the original follow-up"
   await api("/sources", { ...train, raw: "The train will leave at noon." });
   assert.equal((await history(api)).head, head);
   await append(api, turn, 409);
+});
+
+test("a choice survives restart but cannot cross threads, intervening turns or erasure", async (t) => {
+  const service = archive(t);
+  let api = await service.start();
+  const key = { kind: "note", key: "ewa" };
+  const { id } = await api("/sources", { ...key, raw: "Ewa speaks Polish." });
+  await api("/sources", {
+    kind: "note",
+    key: "ruby",
+    raw: "Ruby speaks French.",
+  });
+  const first = "Did Ruby meet Ewa at the summit?";
+  const q = "Which language does she speak?";
+  const head = await prior(api, first);
+  await prior(api, first, "other");
+  const original = globalThis.fetch;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url !== "http://127.0.0.1:11434/api/chat") return original(url, init);
+    const input = JSON.parse(JSON.parse(init.body).messages.at(-1).content);
+    requests.push(input);
+    const reply = input.previous
+      ? { subjects: ["Ruby", "Ewa"] }
+      : input.support
+        ? { supported: true }
+        : {
+            answer: "Polish",
+            support: [
+              {
+                number: input.evidence.find((h) => h.body.includes("Polish"))
+                  .number,
+                quote: "Polish",
+              },
+            ],
+          };
+    return Response.json({ message: { content: JSON.stringify(reply) } });
+  });
+  const chat = (name, followUp) =>
+    questionCommand(api, [
+      "chat",
+      name,
+      q,
+      JSON.stringify({ chatModel: "local", followUp }),
+    ]);
+  const before = await history(api);
+  const prompt = await chat(thread, true);
+  assert.deepEqual(prompt.choices, ["Ruby", "Ewa"]);
+  assert.equal(prompt.head, head);
+  assert.deepEqual(await history(api), before);
+  assert.deepEqual(await search(api, "clarification subject mean"), []);
+  await service.crash();
+  api = await service.start();
+  const choice = { head: prompt.head, subject: prompt.choices[1] };
+  await assert.rejects(chat("other", choice), /conversation changed/);
+  const result = await chat(thread, choice);
+  assert.equal(result.status, "answered");
+  assert.equal(result.citations[0].source_id, id);
+  const saved = (await history(api)).turns.at(-1);
+  assert.equal(saved.question, q);
+  assert.equal(saved.subject, "Ewa");
+  await assert.rejects(chat(thread, choice), /conversation changed/);
+  const { confirm } = await api("/forget", key);
+  await api("/forget", { ...key, confirm });
+  assert.equal((await history(api)).total, 0);
+  await assert.rejects(chat(thread, choice), /conversation changed/);
+  assert.deepEqual(
+    requests.map((r) => r.question ?? r.latest),
+    [q, "Ewa: " + q, "Ewa: " + q],
+  );
 });
 
 test("a v5 upgrade preserves existing turns without inventing a subject", async (t) => {

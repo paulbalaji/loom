@@ -150,6 +150,23 @@ test("a malformed alternative invalidates the entire response", async (t) => {
   await assert.rejects(run(), /Model unavailable/);
 });
 
+test("reject repeated phrases and more than six alternatives", async (t) => {
+  const { replies } = fixture(t);
+  const subjects = ["Ava", "Bo", "Cam", "Dan", "Eve", "Fran", "Gabriel"];
+  replies.push(
+    JSON.stringify({ subjects }),
+    JSON.stringify({ subjects: ["the hat", "hat"] }),
+  );
+  assert.deepEqual(
+    await resolveCandidates(model, subjects.join(", "), latest),
+    [],
+  );
+  assert.deepEqual(
+    await resolveCandidates(model, "Where is the hat?", latest),
+    [],
+  );
+});
+
 test("owner and model subject spans require whole words and fit the replay query", () => {
   const check = (s) => validSubject("Is " + s + " open?", latest, s);
   for (const s of ["Žofia", "Hall (A)", "X.Y", "山田", "é".repeat(64)])
@@ -158,6 +175,9 @@ test("owner and model subject spans require whole words and fit the replay query
     "",
     undefined,
     "...",
+    "you",
+    "we",
+    "which",
     "it",
     "a\nb",
     "a\u0085b",

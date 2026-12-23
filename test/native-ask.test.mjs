@@ -293,7 +293,11 @@ test("ambiguous references pause until an explicit choice, then skip the resolve
     question: "Which subject do you mean?",
     choices,
   });
-  assert.deepEqual(events.splice(0), ["/threads/history", "chat"]);
+  assert.deepEqual(events.splice(0), [
+    "/threads/history",
+    "chat",
+    "/threads/history",
+  ]);
   assert.deepEqual(writes, []);
   replies.push(draft, approved);
   const result = await command(
@@ -323,6 +327,30 @@ test("ambiguous references pause until an explicit choice, then skip the resolve
   assert.equal(writes[0].head, prior.id);
   assert.equal(writes[0].subject, subject);
   assert.equal(writes[0].question, followUp);
+});
+
+test("forgetting a thread during resolution suppresses its choices", async (t) => {
+  const { replies, events } = fixture(t);
+  replies.push({ subjects: ["Ruby", "Ewa"] });
+  const pages = [
+    { head: 9, turns: [{ question: "Did Ruby meet Ewa?" }] },
+    { head: 0, turns: [] },
+  ];
+  const api = async (path) => {
+    assert.equal(path, "/threads/history");
+    return pages.shift();
+  };
+  await assert.rejects(
+    questionCommand(api, [
+      "chat",
+      "gear",
+      "Which language does she speak?",
+      followOptions,
+    ]),
+    /conversation changed/,
+  );
+  assert.deepEqual(events, ["chat"]);
+  assert.deepEqual(pages, []);
 });
 
 test("stale choices and invalid subjects stop before model calls, search or writes", async (t) => {

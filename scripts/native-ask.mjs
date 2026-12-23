@@ -108,6 +108,12 @@ async function question(api, message, options, thread) {
     } catch {
       throw new Error("Local chat model unavailable");
     }
+    // No append will check the head before displaying these prior spans.
+    if (choices.length > 1) {
+      const current = await api("/threads/history", { thread });
+      if (current.head !== prior.head)
+        throw new Error("The conversation changed. Ask again.");
+    }
     if (choices.length !== 1)
       return {
         status: "clarification",
