@@ -218,6 +218,7 @@ h3 {
   padding-block: clamp(64px, 8vw, 120px);
 }
 .sample h2,
+#roadmap-title,
 .start h2 {
   font-size: clamp(42px, 4.6vw, 68px);
   margin-bottom: 22px;
@@ -268,6 +269,75 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-bottom: 0;
+}
+#roadmap {
+  padding-top: clamp(60px, 6vw, 90px);
+  border-bottom: 1px solid var(--rule);
+}
+.roadmap-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.roadmap-heading a {
+  font-size: 15px;
+  font-weight: 500;
+}
+.phase {
+  display: grid;
+  grid-template-columns: 22% 1fr;
+  border-top: 1px solid var(--rule);
+}
+.phase h3 {
+  align-self: start;
+  margin: 32px 0 0;
+}
+.phase h3::before {
+  content: "";
+  width: 22px;
+  height: 14px;
+  background: repeating-linear-gradient(
+    -60deg,
+    var(--thread) 0 2px,
+    transparent 2px 4px
+  );
+}
+.shipped {
+  --thread: #257e76;
+}
+.active {
+  --thread: var(--rust);
+}
+.next {
+  --thread: #183659;
+}
+.exploring {
+  --thread: #d88812;
+}
+.phase a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px 16px;
+  align-items: center;
+  padding-block: 26px;
+}
+.phase a + a {
+  border-top: 1px dashed var(--rule);
+}
+.phase strong {
+  font: 400 clamp(26px, 2.2vw, 32px)/1.08 var(--serif);
+  letter-spacing: -0.04em;
+}
+.phase a .label {
+  gap: 6px;
+}
+.phase a .label span {
+  font-size: 18px;
+}
+.phase p:not(.label) {
+  font-size: 16px;
+  line-height: 1.45;
 }
 .start {
   gap: 40px;
@@ -381,6 +451,18 @@ footer .brand {
   .sample {
     gap: 40px;
   }
+  .phase {
+    grid-template-columns: 1fr;
+  }
+  .phase h3 {
+    margin-top: 26px;
+  }
+  .phase a {
+    padding-block: 18px 26px;
+  }
+  .phase p {
+    grid-column: 1 / -1;
+  }
   .start {
     flex-direction: column;
     align-items: flex-start;
@@ -388,6 +470,11 @@ footer .brand {
   }
   footer .brand {
     font-size: 22px;
+  }
+}
+@media (max-width: 440px) {
+  header a[href="#how"] {
+    display: none;
   }
 }
 @media (max-width: 365px) {
