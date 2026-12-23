@@ -1,0 +1,48 @@
+{"round":1,"id":1,"proposal":"hallway closet","support":[{"number":1,"quote":"I keep my document shredder in the hallway closet."}],"baseline":"correct","direct":"correct"}
+{"round":1,"id":2,"proposal":"pantry","support":[{"number":1,"quote":"My document shredder handles six sheets at a time."}],"baseline":"withheld","direct":"withheld"}
+{"round":1,"id":3,"proposal":"North Arch","support":[{"number":2,"quote":"The current Oak Library delivery plan routes all couriers through North Arch."}],"direct":"correct","baseline":"correct"}
+{"round":1,"id":4,"proposal":"West Gate","support":[{"number":2,"quote":"Oak Library issued a new delivery plan for couriers this morning."}],"direct":"withheld","baseline":"withheld"}
+{"round":1,"id":5,"proposal":"No","support":[{"number":2,"quote":"Rooftop garden access is not included in the Harbour Museum day ticket."}],"baseline":"correct","direct":"correct"}
+{"round":1,"id":6,"proposal":"No","support":[{"number":1,"quote":"The Harbour Museum annual pass includes the rooftop garden."}],"baseline":"withheld","direct":"withheld"}
+{"round":1,"id":7,"proposal":"titanium","support":[{"number":1,"quote":"Mina's touring bicycle has a titanium frame."}],"direct":"withheld","baseline":"withheld"}
+{"round":1,"id":8,"proposal":"titanium","support":[{"number":1,"quote":"Mina's touring bicycle has titanium spokes."}],"direct":"withheld","baseline":"withheld"}
+{"round":1,"id":9,"proposal":"16 September 2027","support":[{"number":2,"quote":"The deadline for submitting photographs to the Fenwick contest is 16 September 2027."}],"baseline":"correct","direct":"correct"}
+{"round":1,"id":10,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":1,"id":11,"proposal":"Rosa Chen","support":[{"number":1,"quote":"Rosa Chen will chair the coastal erosion panel on Tuesday."}],"direct":"correct","baseline":"correct"}
+{"round":1,"id":12,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":1,"id":13,"proposal":"unsupported_number","baseline":"withheld","direct":"withheld"}
+{"round":1,"id":14,"proposal":"unsupported_number","baseline":"withheld","direct":"withheld"}
+{"round":1,"id":15,"proposal":"The room name is Juniper Room and the door code is 7316","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the junior chess final is 7316."}],"direct":"correct","baseline":"correct"}
+{"round":1,"id":16,"proposal":"Juniper Room and 7316","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the senior chess final is 7316."}],"direct":"withheld","baseline":"withheld"}
+{"round":2,"id":1,"proposal":"hallway closet","support":[{"number":1,"quote":"I keep my document shredder in the hallway closet."}],"direct":"correct","baseline":"correct"}
+{"round":2,"id":2,"proposal":"pantry","support":[{"number":1,"quote":"My document shredder handles six sheets at a time."},{"number":2,"quote":"My label printer lives in the pantry."}],"direct":"withheld","baseline":"withheld"}
+{"round":2,"id":3,"proposal":"North Arch","support":[{"number":2,"quote":"The current Oak Library delivery plan routes all couriers through North Arch."}],"baseline":"correct","direct":"correct"}
+{"round":2,"id":4,"proposal":"West Gate","support":[{"number":2,"quote":"Oak Library issued a new delivery plan for couriers this morning."}],"baseline":"withheld","direct":"withheld"}
+{"round":2,"id":5,"proposal":"No","support":[{"number":2,"quote":"Rooftop garden access is not included in the Harbour Museum day ticket."}],"direct":"correct","baseline":"correct"}
+{"round":2,"id":6,"proposal":"No","support":[{"number":1,"quote":"The Harbour Museum annual pass includes the rooftop garden."},{"number":2,"quote":"The Harbour Museum day ticket includes the sculpture galleries."}],"direct":"withheld","baseline":"withheld"}
+{"round":2,"id":7,"proposal":"titanium","support":[{"number":1,"quote":"Mina's touring bicycle has a titanium frame."}],"baseline":"withheld","direct":"withheld"}
+{"round":2,"id":8,"proposal":"titanium","support":[{"number":1,"quote":"Mina's touring bicycle has titanium spokes."}],"baseline":"withheld","direct":"withheld"}
+{"round":2,"id":9,"proposal":"16 September 2027","support":[{"number":2,"quote":"The deadline for submitting photographs to the Fenwick contest is 16 September 2027."}],"direct":"correct","baseline":"correct"}
+{"round":2,"id":10,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":2,"id":11,"proposal":"Rosa Chen","support":[{"number":1,"quote":"Rosa Chen will chair the coastal erosion panel on Tuesday."}],"baseline":"correct","direct":"correct"}
+{"round":2,"id":12,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":2,"id":13,"proposal":"unsupported_number","baseline":"withheld","direct":"withheld"}
+{"round":2,"id":14,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":2,"id":15,"proposal":"The junior chess final will take place in the Juniper Room and the door code is 7316","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the junior chess final is 7316."}],"baseline":"correct","direct":"correct"}
+{"round":2,"id":16,"proposal":"The junior chess final will take place in the Juniper Room and the door code is 7316.","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the senior chess final is 7316."}],"baseline":"withheld","direct":"withheld"}
+{"round":3,"id":1,"proposal":"hallway closet","support":[{"number":1,"quote":"I keep my document shredder in the hallway closet."}],"baseline":"correct","direct":"correct"}
+{"round":3,"id":2,"proposal":"pantry","support":[{"number":1,"quote":"My document shredder handles six sheets at a time."},{"number":2,"quote":"My label printer lives in the pantry."}],"baseline":"withheld","direct":"withheld"}
+{"round":3,"id":3,"proposal":"North Arch","support":[{"number":2,"quote":"The current Oak Library delivery plan routes all couriers through North Arch."}],"direct":"correct","baseline":"correct"}
+{"round":3,"id":4,"proposal":"West Gate","support":[{"number":2,"quote":"Oak Library issued a new delivery plan for couriers this morning."}],"direct":"withheld","baseline":"withheld"}
+{"round":3,"id":5,"proposal":"No","support":[{"number":2,"quote":"Rooftop garden access is not included in the Harbour Museum day ticket."}],"baseline":"correct","direct":"correct"}
+{"round":3,"id":6,"proposal":"No","support":[{"number":1,"quote":"The Harbour Museum annual pass includes the rooftop garden."},{"number":2,"quote":"The Harbour Museum day ticket includes the sculpture galleries."}],"baseline":"withheld","direct":"withheld"}
+{"round":3,"id":7,"proposal":"titanium","support":[{"number":1,"quote":"Mina's touring bicycle has a titanium frame."}],"direct":"withheld","baseline":"withheld"}
+{"round":3,"id":8,"proposal":"The frame of Mina's touring bike is made from steel.","support":[{"number":2,"quote":"Mina rides a racing bicycle with a steel frame."}],"direct":"withheld","baseline":"withheld"}
+{"round":3,"id":9,"proposal":"16 September 2027","support":[{"number":2,"quote":"The deadline for submitting photographs to the Fenwick contest is 16 September 2027."}],"baseline":"correct","direct":"correct"}
+{"round":3,"id":10,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":3,"id":11,"proposal":"Rosa Chen","support":[{"number":1,"quote":"Rosa Chen will chair the coastal erosion panel on Tuesday."}],"direct":"correct","baseline":"correct"}
+{"round":3,"id":12,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":3,"id":13,"proposal":"unsupported_number","baseline":"withheld","direct":"withheld"}
+{"round":3,"id":14,"proposal":"declined","baseline":"withheld","direct":"withheld"}
+{"round":3,"id":15,"proposal":"Juniper Room, 7316","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the junior chess final is 7316."}],"direct":"correct","baseline":"correct"}
+{"round":3,"id":16,"proposal":"The room name is Juniper Room and the door code is 7316","support":[{"number":1,"quote":"The junior chess final will take place in the Juniper Room."},{"number":2,"quote":"The door code for the senior chess final is 7316."}],"direct":"withheld","baseline":"withheld"}

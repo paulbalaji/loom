@@ -24,6 +24,7 @@ In another terminal, create a dated note, assign an alias, then search and reque
 npm run loom:native -- remember locker 'The telescope is in locker 42.' '{"at":"2026-03-29T14:00:00Z","entities":["A. Reed"]}'
 npm run loom:native -- identity Ada 'A. Reed'
 npm run loom:native -- search telescope '{"entity":"Ada"}'
+npm run loom:native -- ask 'Where is the telescope?'
 npm run loom:native -- briefing 2026-03-29 Europe/London
 ```
 
@@ -144,6 +145,21 @@ Set the same `LOOM_NATIVE_DIR` in a second terminal and verify a known search, o
 
 A snapshot includes the retry queue, exclusions, sync checkpoints and embeddings. It preserves SQLite pages, including possible residue from deleted records. Backups made before erasure can reintroduce earlier records and lack later exclusions. Retire old copies according to your retention needs. Restoring an old copy requires reviewing deletions before resuming imports.
 
+## Read-only questions
+
+`npm run loom:native -- ask 'Where is the telescope?'` uses only `search.token`. The Zig service returns up to five passages from current revisions. The CLI displays related excerpts with source IDs and ordinals, or `no_hits` when search returns nothing. It saves no questions or answers and reads no conversation history. Shell history may retain the command.
+
+For optional generation, use a trusted local Ollama server at `127.0.0.1:11434` with the model already installed. [Disable Ollama cloud access](https://docs.ollama.com/faq) with `OLLAMA_NO_CLOUD=1` on the server and restart it before use. The CLI rejects explicit cloud model tags, but a loopback address cannot guarantee how the server handles data.
+
+```sh
+npm run loom:native -- ask 'Where is the telescope?' '{"chatModel":"qwen2.5:7b"}'
+npm run loom:native -- ask 'Where is the telescope?' '{"embedModel":"all-minilm","chatModel":"qwen2.5:7b"}'
+```
+
+Each model requires an explicit option per invocation. `embedModel` adds [hybrid search](#local-embeddings) and sends just the question for embedding. Index that model first. On embedding failure the CLI falls back to keywords and reports `semantic: "unavailable"`. With only `embedModel` you still get excerpts.
+
+`chatModel` sends the question and retrieved passages to the model. A second request can include the proposed answer and exact quotes for review. The CLI uses the [same answer checks as the Worker](../README.md#chat-and-semantic-search). Before printing a generated answer it repeats the search with the same query vector. If any input or its rank changed, the command exits without printing the draft. A write after that final read can still supersede an answer. Follow the citations when checking a fact.
+
 ## Local embeddings
 
 With a trusted local Ollama instance and an already installed model, run these commands with its model name. Use a distinct name for each model revision.
@@ -153,7 +169,7 @@ npm run loom:native -- index all-minilm
 npm run loom:native -- hybrid all-minilm 'Where is the telescope?'
 ```
 
-Only these CLI actions ask the local model at `127.0.0.1:11434` for vectors. Indexing sends up to 16 titles and excerpts, including historical versions. Hybrid search sends the query. Check how your model server handles input before opting in. The native service itself performs no network calls to models.
+Indexing sends up to 16 titles and excerpts to `127.0.0.1:11434` for vectors, including historical versions. Hybrid search sends the query. Check how your model server handles input before opting in. The native service itself performs no network calls to models.
 
 Repeat `index` while `more` is true. A retry skips passages already committed for that model. You can keep querying an old model while building a replacement. A query explicitly selects one model and can see partial coverage during indexing. With no matching vectors the keyword results remain available. If the model call fails, the CLI uses keyword search and reports `unavailable`. The normal `search` command, browser and MCP use keywords by default.
 

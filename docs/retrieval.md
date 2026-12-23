@@ -124,6 +124,37 @@ The [run artifact](benchmarks/answers.json) records model digests, byte sizes, v
 
 Both embedding models use Loom's standard unprefixed inputs. A [task-specific Nomic prefix](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) would require a separate evaluation. Each supported question has one expected source. A correct answer must match its expected value and cite that value verbatim from the right passage. This automated check can miss paraphrases and unrelated extra claims. Any answer to an unsupported question counts as a failure. No hits, a model decline, a negative review and the number check count as abstentions. Malformed proposals, quote mismatches and malformed verdicts count as invalid outputs separately. Transport errors stop the run.
 
+## Direct answer review
+
+Keep the current reviewer. Requiring it to return an exact value for each requested fact gave the same decisions on all 48 trials. Both reviewers rejected a correct answer about a titanium frame in every round. Neither accepted an unsupported reply in this set. The [earlier run](#held-out-answer-quality) shows why this small result cannot establish reliability.
+
+The [fixture](../test/direct-fixture.mjs) and [scorer](../test/direct-metrics.mjs) were frozen at `3e6128b`. Eight questions each have one supported scenario and one near miss with a single passage replaced. Both passages go directly to the generator with no search or history. The pairs include explicit negative evidence, an expired plan, competing dates and a two-source question.
+
+Each of three rounds generated a new proposal for each scenario. Of 48 attempts, 36 reached review. The remaining 12 stopped at the proposal or number checks. Both reviewers received the identical checked draft, quotes and surrounding passages in alternating order. The experimental reviewer also had to provide one or more verbatim spans inside the quoted evidence. Substring matching cannot prove that a value answers the question. The scorer checks expected values and passage references. It can miss paraphrases or extra contradictory claims. Inspect the [synthetic proposals, decisions and citations](benchmarks/direct.jsonl) alongside the original passages. IDs start at 1 in fixture order.
+
+| Outcome | Current reviewer | Experimental reviewer |
+| --- | ---: | ---: |
+| Correct answers (of 24 supported trials) | 18 | 18 |
+| Withheld before review (of 24 supported trials) | 3 | 3 |
+| Rejected in review (of 21 supported drafts) | 3 | 3 |
+| Withheld before review (of 24 unsupported trials) | 9 | 9 |
+| Rejected in review (of 15 unsupported drafts) | 15 | 15 |
+| Unsupported replies accepted (of 15 unsupported drafts) | 0 | 0 |
+| Malformed verdicts (of 36 reviews) | 0 | 0 |
+
+Run `LOOM_EVAL_CHAT_MODEL=qwen2.5:7b npm run --silent bench:direct` with a trusted local Ollama server. The [runner](../scripts/bench-direct.mjs) emits one JSON record per trial, including synthetic proposals that normal chat would withhold. A failed request stops the run. Confirm all 48 records are present before scoring. The recorded run used `07a2b72`, Node 26.15.1, Ollama 0.40.25 with cloud disabled and the [same Qwen digest](benchmarks/answers.json) as the earlier test. The three rounds reuse the same eight pairs.
+
+### Number formatting
+
+The count question was withheld before review in every round. Its source spelled out “twelve”. The stored reason establishes a number mismatch without retaining that rejected draft. A [separate proposal experiment](benchmarks/numbers.json) tested ten new questions twice per instruction in alternating order. It used the same local model and the proposal stage at `07a2b72`. The extra instruction asked for the source's exact numeric wording and formatting, including words, units and leading zeros, without conversion or calculation. A separate replay removed a leading zero before a decimal point in rejected drafts and repeated the quote check. It left identifier zeros intact.
+
+| Proposals passing before review | Standard | Copy instruction | Standard with decimal replay | Copy with decimal replay |
+| --- | ---: | ---: | ---: | ---: |
+| Supported (of 14) | 10 | 12 | 12 | 14 |
+| Unsupported (of 6) | 4 | 4 | 4 | 4 |
+
+The copy instruction helped on one repeated count. The replay matched “0.5” with “.5” on one repeated measurement. Both variants still proposed unrelated or conflicting quantities. No reviewer ran in this experiment. Keep the production prompt and literal matching. The production check now includes leading decimal punctuation in the original token, so “5 metres” cannot pass on a quote cut from “.5 metres”. Reformatting to “0.5 metres” can still lead to abstention.
+
 ## Vectorize comparison
 
 Keep local filter-first search. In two synthetic runs, adding a remote candidate index gave no hybrid recall gain. The small corpus fits entirely inside a single result page. A separate [larger test](#filtered-archive) shows how a bounded shortlist can lose every eligible passage.

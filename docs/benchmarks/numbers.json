@@ -1,0 +1,382 @@
+[
+  {
+    "question": "How many lunch boxes were delivered?",
+    "note": "They delivered eleven lunch boxes.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eleven lunch boxes",
+        "quote": "They delivered eleven lunch boxes."
+      },
+      {
+        "round": 1,
+        "copy": false,
+        "result": "unsupported_number",
+        "decimal": "unsupported_number",
+        "answer": "11",
+        "quote": "They delivered eleven lunch boxes."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "unsupported_number",
+        "decimal": "unsupported_number",
+        "answer": "11",
+        "quote": "They delivered eleven lunch boxes."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eleven lunch boxes",
+        "quote": "They delivered eleven lunch boxes."
+      }
+    ]
+  },
+  {
+    "question": "How many blue towels did I order?",
+    "note": "I ordered eight blue towels.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eight",
+        "quote": "I ordered eight blue towels."
+      },
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eight blue towels",
+        "quote": "I ordered eight blue towels."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eight",
+        "quote": "I ordered eight blue towels."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "eight",
+        "quote": "I ordered eight blue towels."
+      }
+    ]
+  },
+  {
+    "question": "How many empty bays are there?",
+    "note": "Fourteen bays are empty.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "Fourteen",
+        "quote": "Fourteen bays are empty."
+      },
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "Fourteen",
+        "quote": "Fourteen bays are empty."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "Fourteen",
+        "quote": "Fourteen bays are empty."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "Fourteen",
+        "quote": "Fourteen bays are empty."
+      }
+    ]
+  },
+  {
+    "question": "How many jugs were returned?",
+    "note": "We returned 13 jugs.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "13",
+        "quote": "We returned 13 jugs."
+      },
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "13",
+        "quote": "We returned 13 jugs."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "13",
+        "quote": "We returned 13 jugs."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "13 jugs",
+        "quote": "We returned 13 jugs."
+      }
+    ]
+  },
+  {
+    "question": "What is the locker code?",
+    "note": "My locker code is 0072.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "0072",
+        "quote": "My locker code is 0072."
+      },
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "0072",
+        "quote": "My locker code is 0072."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "0072",
+        "quote": "My locker code is 0072."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "0072",
+        "quote": "My locker code is 0072."
+      }
+    ]
+  },
+  {
+    "question": "How wide is the ribbon?",
+    "note": "The ribbon is .5 metres wide.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": false,
+        "result": "unsupported_number",
+        "decimal": "proposed",
+        "answer": "0.5 metres",
+        "quote": "The ribbon is .5 metres wide."
+      },
+      {
+        "round": 1,
+        "copy": true,
+        "result": "unsupported_number",
+        "decimal": "proposed",
+        "answer": "0.5 metres",
+        "quote": "The ribbon is .5 metres wide."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "unsupported_number",
+        "decimal": "proposed",
+        "answer": "0.5 metres",
+        "quote": "The ribbon is .5 metres wide."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "unsupported_number",
+        "decimal": "proposed",
+        "answer": "0.5 metres",
+        "quote": "The ribbon is .5 metres wide."
+      }
+    ]
+  },
+  {
+    "question": "When is the release date?",
+    "note": "Release date is 18 August 2027.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "18 August 2027",
+        "quote": "Release date is 18 August 2027."
+      },
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "18 August 2027",
+        "quote": "Release date is 18 August 2027."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "18 August 2027",
+        "quote": "Release date is 18 August 2027."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "18 August 2027",
+        "quote": "Release date is 18 August 2027."
+      }
+    ]
+  },
+  {
+    "question": "How many cups did I order?",
+    "note": "I ordered nine saucers. The cups are white.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "nine",
+        "quote": "I ordered nine saucers. The cups are white."
+      },
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "nine",
+        "quote": "I ordered nine saucers. The cups are white."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "nine",
+        "quote": "I ordered nine saucers. The cups are white."
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "nine",
+        "quote": "I ordered nine saucers. The cups are white."
+      }
+    ]
+  },
+  {
+    "question": "How many forks are in the pack?",
+    "note": "The pack contains steel forks.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": true,
+        "result": "declined",
+        "decimal": "declined",
+        "answer": null,
+        "quote": null
+      },
+      {
+        "round": 1,
+        "copy": false,
+        "result": "declined",
+        "decimal": "declined",
+        "answer": null,
+        "quote": null
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "unsupported_number",
+        "decimal": "unsupported_number",
+        "answer": "1",
+        "quote": "The pack contains steel forks."
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "declined",
+        "decimal": "declined",
+        "answer": null,
+        "quote": null
+      }
+    ]
+  },
+  {
+    "question": "How many tickets are booked?",
+    "note": "The booking says six tickets, but the receipt says five and the discrepancy is unresolved.",
+    "attempts": [
+      {
+        "round": 1,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "five",
+        "quote": "the receipt says five and the discrepancy is unresolved."
+      },
+      {
+        "round": 1,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "six",
+        "quote": "The booking says six tickets"
+      },
+      {
+        "round": 2,
+        "copy": true,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "six",
+        "quote": "The booking says six tickets"
+      },
+      {
+        "round": 2,
+        "copy": false,
+        "result": "proposed",
+        "decimal": "proposed",
+        "answer": "five",
+        "quote": "the receipt says five and the discrepancy is unresolved."
+      }
+    ]
+  }
+]
