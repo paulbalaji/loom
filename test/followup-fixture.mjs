@@ -198,4 +198,57 @@ export const cases = [
       ],
     },
   ),
+  ...pair(
+    "meeting",
+    {
+      notes: [
+        { key: "ruby", raw: "Ruby spoke at the summit. She speaks Welsh." },
+        { key: "ewa", raw: "Ewa met Ruby at the summit. Ewa speaks Polish." },
+      ],
+      prior: ["Did Ruby speak at the summit?"],
+      q: "Which language does she speak?",
+      expected: { key: "ruby", value: /\bWelsh\b/i },
+    },
+    { prior: ["Did Ruby meet Ewa at the summit?"] },
+  ),
+  ...pair(
+    "pivot",
+    {
+      notes: [
+        {
+          key: "chess",
+          raw: "The chess club meets on Saturday in the library.",
+        },
+        {
+          key: "garden",
+          raw: "The garden club meets on Tuesday in the greenhouse.",
+        },
+      ],
+      prior: ["Where does the chess club meet?"],
+      q: "As for the garden club, which day does it meet?",
+      expected: { key: "garden", value: /\bTuesday\b/i },
+    },
+    { q: "As for the sailing club, which day does it meet?" },
+  ),
+  ...pair(
+    "attribution",
+    {
+      notes: [
+        { key: "roof", raw: "The rooftop mural was painted by Nico." },
+        { key: "lobby", raw: "The lobby mural was painted by Kira." },
+      ],
+      prior: ["Was the rooftop mural painted by Kira?"],
+      q: "Who painted it?",
+      expected: { key: "roof", value: /\bNico\b/i },
+    },
+    {
+      notes: [
+        {
+          key: "roof",
+          raw: "The rooftop mural is unsigned. Its painter is unknown.",
+        },
+        { key: "lobby", raw: "The lobby mural was painted by Kira." },
+      ],
+    },
+  ),
 ];

@@ -3,7 +3,7 @@ import test from "node:test";
 import { cases } from "./followup-fixture.mjs";
 
 test("follow-up controls change one question or passage per supported thread", () => {
-  assert.equal(cases.length, 16);
+  assert.equal(cases.length, 22);
   assert.equal(new Set(cases.map((item) => item.id)).size, cases.length);
   for (let i = 0; i < cases.length; i += 2) {
     const item = cases[i];
