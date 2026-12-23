@@ -2,19 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { answer } from "../src/models.ts";
 import { chatInput } from "../src/types.ts";
-import { queryEmbedding } from "./native-embeddings.mjs";
+import { localModel, queryEmbedding } from "./native-embeddings.mjs";
 import {
   needsConfirmation,
   resolveCandidates,
   validSubject,
 } from "./native-reference.mjs";
 
-const localModel = z
-  .string()
-  .min(1)
-  .max(256)
-  .regex(/^[a-z0-9][a-z0-9._:/-]*$/i)
-  .refine((name) => !/[:-]cloud(?:$|:)/i.test(name));
 // Match records.instant in the native service before sending anything to Ollama.
 const utc = z.iso
   .datetime({ precision: 0 })

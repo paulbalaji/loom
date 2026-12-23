@@ -338,6 +338,8 @@ Use the new reply's ID each time. This explicitly reuses the last confirmed subj
 
 With a trusted local Ollama instance and an already installed model, run these commands with its model name. Use a distinct name for each model revision.
 
+`index`, `hybrid`, `ask` and `chat` accept 1 to 256 ASCII letters, digits or `._:/-`, starting with a letter or digit. They reject explicit `:cloud` and `-cloud` tags before accessing the archive or Ollama. A local name cannot guarantee that your model server keeps the data on this machine.
+
 ```sh
 npm run loom:native -- index all-minilm
 npm run loom:native -- hybrid all-minilm 'Where is the telescope?'

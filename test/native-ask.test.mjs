@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ask, questionCommand } from "../scripts/native-ask.mjs";
+import { hybrid, indexBatch } from "../scripts/native-embeddings.mjs";
 
 const message = "Where is the helmet?";
 const hit = {
@@ -551,6 +552,19 @@ test("forget-thread uses the reviewed head without refreshing it on conflict", a
     ["/threads/forget", { thread: "gear", head: 7 }],
     ["/threads/forget", { thread: "gear", head: 9 }],
   ]);
+});
+
+test("index and hybrid reject cloud models before reading or embedding", async (t) => {
+  const { api, events } = fixture(t);
+  for (const model of [
+    "example:cloud",
+    "example-cloud",
+    "example:CLOUD:latest",
+  ]) {
+    await assert.rejects(indexBatch(api, model), /local embedding model/);
+    await assert.rejects(hybrid(api, model, message), /local embedding model/);
+  }
+  assert.deepEqual(events, []);
 });
 
 test("native ask defaults to excerpts and requires explicit local model options", async (t) => {
