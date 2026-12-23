@@ -1,9 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validSubject } from "../scripts/native-reference.mjs";
+import { readFileSync } from "node:fs";
+import {
+  needsConfirmation,
+  validSubject,
+} from "../scripts/native-reference.mjs";
+import { previousConfirmation } from "../scripts/bench-clarification.mjs";
+import { summarize } from "../scripts/score-confirmation.mjs";
 import { cases as development } from "./clarification-fixture.mjs";
 import { holdout } from "./clarification-holdout.mjs";
 import { cases } from "./confirmation-fixture.mjs";
+
+test("a missing second option cannot turn any ambiguous fixture into an automatic choice", () => {
+  for (const item of cases.filter((c) => c.candidates.length === 2))
+    for (const { subject } of item.candidates)
+      assert.ok(
+        needsConfirmation(item.prior, subject),
+        item.id + " / " + subject,
+      );
+});
+
+test("replay uses both rounds and distinguishes an owner choice from a correct immediate answer", () => {
+  const rows = readFileSync(
+    new URL("../docs/benchmarks/confirmation.jsonl", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const before = summarize(rows, previousConfirmation);
+  const after = summarize(rows, needsConfirmation);
+  assert.equal(before.clear.paused, 13);
+  assert.equal(after.clear.paused, 11);
+  assert.equal(after.clear.immediate, 13);
+  assert.equal(after.clear.afterChoice, 11);
+  assert.equal(after.ambiguous.wrongBinding, 0);
+  assert.equal(after.ambiguous.afterChoice, 24);
+  assert.throws(
+    () => summarize(rows.slice(1), needsConfirmation),
+    /Incomplete/,
+  );
+  assert.throws(
+    () => summarize([...rows, rows[0]], needsConfirmation),
+    /duplicate/,
+  );
+});
 
 test("confirmation trials are fresh and balanced across kinds and conjunctions", () => {
   const previous = [...development, ...holdout];

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cases } from "../test/clarification-fixture.mjs";
 import { holdout } from "../test/clarification-holdout.mjs";
-import { evaluate } from "./bench-clarification.mjs";
-import { needsConfirmation } from "./native-reference.mjs";
+import { evaluate, previousConfirmation } from "./bench-clarification.mjs";
 
 function validate(item, result) {
   if (result.choices) {
@@ -57,7 +56,7 @@ export function summarize(rows) {
         // experiment. Never credit a paused answer as a completed reply.
         const { subject } = row.multiple;
         const guarded =
-          subject && needsConfirmation(item.prior, subject)
+          subject && previousConfirmation(item.prior, subject)
             ? { choices: [subject] }
             : row.multiple;
         for (const [variant, result] of Object.entries({

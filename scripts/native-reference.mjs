@@ -52,28 +52,47 @@ export function validSubject(priorQuestion, question, subject) {
     words.every((word) => isBareReference(word) || emptyWord.test(word))
   )
     return false;
+  return subjectPattern(subject).test(priorQuestion);
+}
+
+function subjectPattern(subject) {
   // Treat letters, combining marks and numbers as part of a word in every
   // script. A literal substring alone would allow "Ann" to match "Anna".
   const edge = "[\\p{L}\\p{M}\\p{N}\\p{Pc}-]";
   return new RegExp(
     "(?<!" + edge + ")" + RegExp.escape(subject) + "(?!" + edge + ")",
     "u",
-  ).test(priorQuestion);
+  );
 }
 
 // A model can return just Ruby for "Did Ruby meet Ewa?". Pause when
 // another possible name or an explicit alternative remains. This is a
 // conservative English cue, not a test for whether a span is a person.
 export function needsConfirmation(previous, subject) {
-  const rest = previous
-    .replace(subject, " ")
-    .replace(
-      /^(?:who|what|when|where|why|which|whose|how|is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i,
+  // Inspect the original too. A model can return "Ruby or Ewa" as one span.
+  if (
+    /\b(?:or|versus|vs|beside|alongside|between|next to)\b/i.test(previous) ||
+    /\b(?:and|with)\b/i.test(subject)
+  )
+    return true;
+  // NUL cannot appear in user questions. Keep the span's position when
+  // checking for another noun, even in "the carpet, the car and the bike".
+  let rest = previous.replace(subjectPattern(subject), "\0");
+  // Only relax this cue for names. A common noun can be an incomplete
+  // span such as "kayak" in "the red kayak on Sunday".
+  if (/^\p{Lu}/u.test(subject))
+    rest = rest.replace(
+      /\b(?:on|last|next|this) (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days?\b/g,
       "",
     );
+  rest = rest.replace(
+    /^(?:who|what|when|where|why|which|whose|how|is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i,
+    "",
+  );
   return (
-    /\b(?:or|versus|vs)\b/i.test(rest) ||
-    /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]+/u.test(rest)
+    /\0\s+(?:and|with)\b|\b(?:and|with)\s+(?:(?:the|a|an|my)\s+)?\0|\bwith\s+(?:the|a|an|my)\b/i.test(
+      rest,
+    ) || /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]+/u.test(rest)
   );
 }
 

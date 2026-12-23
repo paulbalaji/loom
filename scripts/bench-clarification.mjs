@@ -8,6 +8,20 @@ import { isBareReference, resolveSubject } from "./native-reference.mjs";
 const chatModel = "qwen3.5:9b-q4_K_M";
 const trials = [...cases, ...holdout];
 
+// Frozen confirmation policy from 74c7039 for replay of the original trials.
+export function previousConfirmation(previous, subject) {
+  const rest = previous
+    .replace(subject, " ")
+    .replace(
+      /^(?:who|what|when|where|why|which|whose|how|is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i,
+      "",
+    );
+  return (
+    /\b(?:or|versus|vs)\b/i.test(rest) ||
+    /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{M}]+/u.test(rest)
+  );
+}
+
 function matches(span, expected) {
   return (
     span === expected.subject || span.replace(/^the /i, "") === expected.subject

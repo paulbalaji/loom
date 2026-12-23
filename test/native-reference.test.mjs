@@ -167,6 +167,26 @@ test("remaining names and alternatives pause a single suggestion", () => {
   assert.equal(needsConfirmation("Did I pack the hat?", "the hat"), false);
 });
 
+test("a weekday can qualify a name but locations, competing names and bundled alternatives still pause", () => {
+  for (const [prior, subject] of [
+    ["Did Ruby confide in Ewa?", "Ruby"],
+    ["Did Ruby travel in Ewa's car?", "Ruby"],
+    ["Did Ruby confide in June?", "Ruby"],
+    ["Did Ruby or Ewa call?", "Ruby or Ewa"],
+    ["Did Ruby and Ewa call?", "Ruby and Ewa"],
+    ["Did Ruby meet Ewa on Tuesday?", "Ruby"],
+    ["Did the carpet cover the car and the bike?", "car"],
+    ["Did you pack the iPad with the charger?", "charger"],
+    ["Did we take the red kayak on Sunday?", "kayak"],
+  ])
+    assert.equal(needsConfirmation(prior, subject), true, prior);
+  assert.equal(needsConfirmation("Did Ruby call on Tuesday?", "Ruby"), false);
+  assert.equal(
+    needsConfirmation("Did you unplug and pack the iPad?", "iPad"),
+    false,
+  );
+});
+
 test("reject repeated phrases and more than six alternatives", async (t) => {
   const { replies } = fixture(t);
   const subjects = ["Ava", "Bo", "Cam", "Dan", "Eve", "Fran", "Gabriel"];

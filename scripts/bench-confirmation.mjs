@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { cases } from "../test/confirmation-fixture.mjs";
 import { archive } from "../test/service-fixture.mjs";
 import { questionCommand } from "./native-ask.mjs";
+import { previousConfirmation } from "./bench-clarification.mjs";
 import { resolveCandidates, needsConfirmation } from "./native-reference.mjs";
 
 const chatModel = "qwen3.5:9b-q4_K_M";
@@ -34,7 +35,7 @@ export function proposed(previous, subject, question) {
       "",
     );
   }
-  return !text.includes(subject) || needsConfirmation(text, subject);
+  return !text.includes(subject) || previousConfirmation(text, subject);
 }
 
 export function decision(item, choices, check) {
@@ -64,7 +65,7 @@ async function trial(item, round) {
     // The simulated owner supplies the intended full span on every pause.
     // Run the same search, draft, review and append once per distinct span.
     const subjects = new Set(
-      [needsConfirmation, proposed].map(
+      [previousConfirmation, proposed, needsConfirmation].map(
         (check) => decision(item, choices, check) ?? expected.subject,
       ),
     );
