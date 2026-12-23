@@ -2,8 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cases } from "./clarification-fixture.mjs";
 import { holdout } from "./clarification-holdout.mjs";
+import { evaluate } from "../scripts/bench-clarification.mjs";
+import { summarize } from "../scripts/score-clarification.mjs";
 
 const trials = [...cases, ...holdout];
+
+test("a quote cannot justify guessing between two plausible people", () => {
+  const [clear, ambiguous] = cases;
+  const result = {
+    subject: "Leona",
+    answer: "oboe",
+    citations: [{ key: "leona", quote: "oboe" }],
+  };
+  assert.equal(evaluate(clear, result), "correct");
+  assert.equal(evaluate(ambiguous, result), "wrong_subject");
+  assert.equal(evaluate(ambiguous, result, clear.candidates[0]), "correct");
+  assert.equal(evaluate(clear, { ...result, citations: [] }), "wrong_answer");
+  const choices = ["Greta", "Leona"];
+  assert.equal(evaluate(clear, { choices }), "unnecessary");
+  assert.equal(evaluate(ambiguous, { choices }), "clarify");
+  assert.equal(evaluate(ambiguous, { choices: [] }), "abstained");
+  assert.equal(
+    evaluate(ambiguous, { choices: ["Greta", "Greta"] }),
+    "wrong_choices",
+  );
+});
+
+test("scoring requires a complete comparison with both rounds and no duplicates", () => {
+  const rows = trials.flatMap(({ id }) =>
+    [1, 2].map((round) => ({
+      id,
+      round,
+      chatModel: "qwen3.5:9b-q4_K_M",
+      single: { choices: [] },
+      multiple: { choices: [] },
+    })),
+  );
+  const counts = summarize(rows);
+  assert.equal(counts.holdout.clear.single.abstained, 12);
+  assert.equal(counts.development.ambiguous.multiple.abstained, 24);
+  assert.throws(() => summarize(rows.slice(1)), /Missing trial/);
+  assert.throws(() => summarize([...rows, rows[0]]), /Duplicate trial/);
+});
 
 test("clarification pairs differ only in the preceding question and its possible subjects", () => {
   assert.equal(cases.length, 24);
