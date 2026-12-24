@@ -149,25 +149,30 @@ export async function indexingStatus(env: Env) {
 
 export async function indexBatch(env: Env) {
   const model = env.OLLAMA_EMBED_MODEL;
-  if (!model) return 0;
-  const rows = await env.DB.prepare(
+  if (!model) return { indexed: 0, more: false };
+  const { results } = await env.DB.prepare(
     "SELECT p.id,p.title,p.body" + pendingPassages + " ORDER BY p.id LIMIT ?",
   )
-    .bind(model, batchSize)
+    .bind(model, batchSize + 1)
     .all<Pick<Hit, "id" | "title" | "body">>();
-  if (!rows.results.length) return 0;
+  if (!results.length) return { indexed: 0, more: false };
+  const more = results.length > batchSize;
+  if (more) results.pop();
   const vectors = await embed(
     model,
-    rows.results.map((r) => r.title + "\n" + r.body),
+    results.map((r) => r.title + "\n" + r.body),
   );
-  await env.DB.batch(
-    rows.results.map((row, i) =>
-      env.DB.prepare("UPDATE passages SET embedding=?,model=? WHERE id=?").bind(
-        pack(vectors[i]!),
-        model,
-        row.id,
-      ),
+  // An erasure or another batch may have finished during the model call.
+  const writes = await env.DB.batch(
+    results.map((row, i) =>
+      env.DB.prepare(
+        "UPDATE passages SET embedding=?1,model=?2 WHERE id=?3 AND model IS NOT ?2",
+      ).bind(pack(vectors[i]!), model, row.id),
     ),
   );
-  return rows.results.length;
+  const indexed = writes.reduce(
+    (total, write) => total + write.meta.changes,
+    0,
+  );
+  return { indexed, more };
 }

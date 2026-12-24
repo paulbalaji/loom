@@ -19,6 +19,16 @@ Run `npm run loom -- indexing` to see how much work remains after an import, a m
 
 A result of `{"pending":33,"batches":3}` means three successful ticks could clear the current backlog at 16 passages per batch. New imports, overlapping ticks and failed calls can change that estimate. Two zeros mean the queue is empty. Two nulls mean embedding is disabled. The count does not validate stored vectors or model availability.
 
+To catch up without running reminders or WhatsApp retries, give the Worker CLI a batch limit.
+
+```sh
+npm run loom -- index-batches 10
+```
+
+This sends up to ten sequential `POST /index` requests with the owner token. Each request sends up to 16 pending passages to the configured embedding model. The command stops on the first error or when it runs out of work. Earlier successful batches stay committed. After an interruption, check `indexing` again before resuming.
+
+The result reports `indexed` passages, `batches` completed requests (including an empty check) and whether the last request saw `more` work. Concurrent imports can change that answer. Avoid overlapping runs with another indexer, including a scheduled tick, since both can embed the same passages. Manual indexing leaves tick health unchanged. Check the next scheduled result separately.
+
 ## Respond to an alert
 
 | Error class | Meaning and next check |

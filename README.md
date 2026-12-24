@@ -91,7 +91,7 @@ The default `extract` provider works offline. Owner messages become searchable a
 With a model selected, Loom makes up to two generation requests. It checks each quote against the referenced passage before asking the same model to review the answer without conversation history. If an answer introduces a number in digits absent from the quotes, Loom returns `unsupported_number` before review. This literal check can withhold reformatted numbers. It cannot verify units, numbers written in words or whether a cited figure answers the question. No chat model runs when retrieval is empty. Transport errors still surface as errors.
 
 - For local generation, set `OLLAMA_CHAT_MODEL` in `.dev.vars` to an installed local [Ollama model](https://docs.ollama.com/api/chat). Restart the Worker and run `npm run loom -- ask 'Where is the telescope?' '{"provider":"ollama","thread":"trip"}'`.
-- For semantic search, set `OLLAMA_EMBED_MODEL` to a local [embedding model](https://docs.ollama.com/api/embed). The local runtime uses port 11434 on loopback. Run `npm run loom -- tick` until it reports zero indexed. Enabling this processes all current passages and text queries. Search falls back to full text if embeddings fail.
+- For semantic search, set `OLLAMA_EMBED_MODEL` to a local [embedding model](https://docs.ollama.com/api/embed) and restart the Worker. The local runtime uses port 11434 on loopback. Enabling this processes all current passages and text queries. Check progress with `npm run loom -- indexing`. To [catch up](docs/monitor.md#check-indexing-progress) by up to 10 batches, run `npm run loom -- index-batches 10`. Search falls back to full text if embeddings fail.
 - To use [Anthropic](https://platform.claude.com/docs/en/api/messages/create), set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` and select `"provider":"anthropic"` per request. This sends the question, up to five retrieved passages and up to four previous turns in that thread to Anthropic. The second request includes the question, evidence, proposed answer and selected quotes. Leave it disabled for local-only use.
 
 ## Reminders and actions
@@ -128,6 +128,7 @@ Use JSON over HTTP with `Authorization: Bearer <LOOM_TOKEN>`. POST routes requir
 | POST /identity | `{entity,aliases}` |
 | POST /reminders | `{body,due}` |
 | POST /tick | `{}` |
+| POST /index | `{}` processes one embedding batch only and returns `indexed` and `more` |
 | GET /inbox | Outstanding reminders, reply drafts and queued WhatsApp jobs |
 | GET /ops | Owner-only [tick, indexing and queue health](docs/monitor.md) |
 | GET /ops/indexing | Owner-only [pending passages and batches](docs/monitor.md#check-indexing-progress) via `npm run loom -- indexing` |

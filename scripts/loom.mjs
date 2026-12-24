@@ -220,11 +220,27 @@ async function run() {
     }
     case "indexing":
       return api("/ops/indexing");
+    case "index-batches": {
+      const limit = Number(arg);
+      if (
+        args.length !== 2 ||
+        !/^[1-9]\d*$/.test(arg) ||
+        !Number.isSafeInteger(limit)
+      )
+        throw new Error("Use index-batches COUNT with a positive integer");
+      let indexed = 0;
+      for (let batches = 1; ; batches++) {
+        const batch = await api("/index", {});
+        indexed += batch.indexed;
+        if (!batch.more || batches === limit)
+          return { indexed, batches, more: batch.more };
+      }
+    }
     case "tick":
       return api("/tick", {});
     default:
       throw new Error(
-        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, ack-reply, approve, watch, indexing or tick",
+        "Use import, remember, ask, search, source, forget, deferred, forget-deferred, propose, review, claims, identity, remind, inbox, ack, ack-reply, approve, watch, indexing, index-batches or tick",
       );
   }
 }

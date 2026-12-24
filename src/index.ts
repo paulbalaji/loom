@@ -75,7 +75,7 @@ async function tick(env: Env, scheduled = false) {
     failure = "whatsapp";
     await retryWhatsApp(env);
     failure = "indexing";
-    const indexed = await indexBatch(env);
+    const { indexed } = await indexBatch(env);
     failure = null;
     return { indexed };
   } finally {
@@ -232,6 +232,10 @@ async function route(req: Request, env: Env, ctx: ExecutionContext) {
       if (path === "/ack-reply") return json(await acknowledgeReply(env, id));
       return json(await approve(env, id));
     }
+    case "/index":
+      z.strictObject({}).parse(data);
+      if (!env.OLLAMA_EMBED_MODEL) throw new Failure(409, "Embedding disabled");
+      return json(await indexBatch(env));
     case "/tick":
       return json(await tick(env));
     default:
