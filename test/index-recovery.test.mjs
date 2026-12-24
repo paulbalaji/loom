@@ -1,6 +1,52 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createTestWorker } from "./worker.mjs";
+import { createTestWorker, reader } from "./worker.mjs";
+
+test("manual indexing requires an owner and a configured embedding model", async (t) => {
+  const { mf, api } = await createTestWorker();
+  t.after(() => mf.dispose());
+  await api("/index", {}, 401, reader);
+  await api("/index", {}, 409);
+});
+
+test("manual indexing retries one batch without running scheduled maintenance", async (t) => {
+  const sizes = [];
+  const { mf, api, db } = await createTestWorker({
+    bindings: { OLLAMA_EMBED_MODEL: "fixture" },
+    outboundService: async (request) => {
+      const { input } = await request.json();
+      sizes.push(input.length);
+      if (sizes.length === 1) return new Response(null, { status: 503 });
+      return Response.json({ embeddings: input.map(() => [1, 0]) });
+    },
+  });
+  t.after(() => mf.dispose());
+  await api("/reminders", { due: "2000-01-01T00:00:00Z", body: "due" });
+  await db
+    .prepare(
+      "INSERT INTO whatsapp_jobs(message,account,id,body,expires) VALUES('m','a','i','expired',0)",
+    )
+    .run();
+  const snapshot = () =>
+    Promise.all(
+      ["reminders", "whatsapp_jobs", "tick_health"].map((table) =>
+        db.prepare("SELECT * FROM " + table).raw(),
+      ),
+    );
+  const before = await snapshot();
+  for (let i = 0; i < 32; i++)
+    await api("/sources", { kind: "note", key: "box-" + i, raw: "parcel" });
+
+  await api("/index", { model: "other" }, 400);
+  await api("/index", {}, 502);
+  assert.deepEqual(await api("/ops/indexing"), { pending: 32, batches: 2 });
+  assert.deepEqual(await api("/index", {}), { indexed: 16, more: true });
+  assert.deepEqual(await api("/ops/indexing"), { pending: 16, batches: 1 });
+  assert.deepEqual(await api("/index", {}), { indexed: 16, more: false });
+  assert.deepEqual(await api("/index", {}), { indexed: 0, more: false });
+  assert.deepEqual(sizes, [16, 16, 16]);
+  assert.deepEqual(await snapshot(), before);
+});
 
 test("scheduled indexing retries a failed batch and drains the current model backlog", async (t) => {
   const batches = [];
