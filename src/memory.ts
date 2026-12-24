@@ -162,14 +162,17 @@ export async function indexBatch(env: Env) {
     model,
     results.map((r) => r.title + "\n" + r.body),
   );
-  await env.DB.batch(
+  // An erasure or another batch may have finished during the model call.
+  const writes = await env.DB.batch(
     results.map((row, i) =>
-      env.DB.prepare("UPDATE passages SET embedding=?,model=? WHERE id=?").bind(
-        pack(vectors[i]!),
-        model,
-        row.id,
-      ),
+      env.DB.prepare(
+        "UPDATE passages SET embedding=?1,model=?2 WHERE id=?3 AND model IS NOT ?2",
+      ).bind(pack(vectors[i]!), model, row.id),
     ),
   );
-  return { indexed: results.length, more };
+  const indexed = writes.reduce(
+    (total, write) => total + write.meta.changes,
+    0,
+  );
+  return { indexed, more };
 }

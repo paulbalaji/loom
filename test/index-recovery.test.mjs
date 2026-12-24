@@ -48,6 +48,40 @@ test("manual indexing retries one batch without running scheduled maintenance", 
   assert.deepEqual(await snapshot(), before);
 });
 
+test(
+  "a late batch counts neither erased nor concurrently indexed passages",
+  { timeout: 10000 },
+  async (t) => {
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const { mf, api } = await createTestWorker({
+      bindings: { OLLAMA_EMBED_MODEL: "fixture" },
+      outboundService: async (request) => {
+        const { input } = await request.json();
+        if (input.length === 2) {
+          started.resolve();
+          await resume.promise;
+        }
+        return Response.json({ embeddings: input.map(() => [1, 0]) });
+      },
+    });
+    t.after(() => mf.dispose());
+    const source = { kind: "note", key: "erase" };
+    await api("/sources", { ...source, raw: "first" });
+    await api("/sources", { kind: "note", key: "keep", raw: "second" });
+    const late = api("/index", {});
+    try {
+      await started.promise;
+      const { confirm } = await api("/forget", source);
+      await api("/forget", { ...source, confirm });
+      assert.deepEqual(await api("/tick", {}), { indexed: 1 });
+    } finally {
+      resume.resolve();
+    }
+    assert.deepEqual(await late, { indexed: 0, more: false });
+  },
+);
+
 test("scheduled indexing retries a failed batch and drains the current model backlog", async (t) => {
   const batches = [];
   const { mf, api, db } = await createTestWorker({
