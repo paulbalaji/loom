@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { embed as ollamaEmbed, post } from "../src/models.ts";
+import { embed as ollamaEmbed, embeddingVector, post } from "../src/models.ts";
 
 export const omlxPrefix = "omlx+";
 
@@ -17,7 +17,7 @@ function checkModel(model) {
 
 const row = z.object({
   index: z.int(),
-  embedding: z.array(z.number()).min(1).max(8192),
+  embedding: embeddingVector,
 });
 
 async function embed(model, input, role) {
@@ -37,10 +37,6 @@ async function embed(model, input, role) {
   return data.map(({ index, embedding }, i) => {
     if (index !== i || embedding.length !== data[0].embedding.length)
       throw new Error("Invalid embedding batch");
-    // Match native/semantic.zig's cosine check before committing any passage.
-    const squared = embedding.reduce((sum, x) => sum + x * x, 0);
-    if (!Number.isFinite(squared * squared) || squared * squared === 0)
-      throw new Error("Invalid embedding norm");
     return embedding;
   });
 }

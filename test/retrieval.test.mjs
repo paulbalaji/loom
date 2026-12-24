@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { convertV4MiniflareOptions } from "miniflare";
+import { pack } from "../src/vectors.ts";
 import { createTestWorker } from "./worker.mjs";
 
 import { note, corpus, measure } from "./retrieval-fixture.mjs";
@@ -55,24 +56,66 @@ test("cosine ranking handles scale, signs, zeros and dimension mismatches", asyn
     [0, 0, 0],
     [1, 2],
   ];
-  const { api, mf } = await createTestWorker({
+  const { api, mf, db } = await createTestWorker({
     bindings: { OLLAMA_EMBED_MODEL: "test" },
-    outboundService: async (req) => {
-      const { input } = await req.json();
-      return Response.json({
-        embeddings: input.length === 1 ? [[1, 2, -3]] : vectors,
-      });
-    },
+    outboundService: () => Response.json({ embeddings: [[1, 2, -3]] }),
   });
   t.after(() => mf.dispose());
-  for (const i of vectors.keys())
-    await api("/sources", note("v" + i, "sample"));
-  assert.equal((await api("/tick", {})).indexed, vectors.length);
+  // Existing stores may already contain malformed vectors.
+  for (const [i, vector] of vectors.entries()) {
+    const { id } = await api("/sources", note("v" + i, "sample"));
+    await db
+      .prepare(
+        "UPDATE passages SET embedding=?, model='test' WHERE source_id=?",
+      )
+      .bind(pack(vector), id)
+      .run();
+  }
   const { hits, semantic } = await api("/search", { q: "unmatched" });
   assert.equal(semantic, "active");
   assert.deepEqual(
     hits.map((h) => h.source_key),
     ["v0", "v1", "v2"],
+  );
+});
+
+test("invalid embeddings leave the entire batch pending and queries fall back to keywords", async (t) => {
+  let embeddings;
+  const { api, mf, db } = await createTestWorker({
+    bindings: { OLLAMA_EMBED_MODEL: "test" },
+    outboundService: () => Response.json({ embeddings }),
+  });
+  t.after(() => mf.dispose());
+  await api("/sources", note("gear", "Bicycle helmet"));
+  await api("/sources", note("animal", "Puppy"));
+
+  for (const invalid of [
+    [1, 2, 3],
+    [0, 0],
+  ]) {
+    embeddings = [[1, 0], invalid];
+    await api("/tick", {}, 502);
+    assert.deepEqual(await api("/ops/indexing"), { pending: 2, batches: 1 });
+    assert.equal(
+      await db.prepare("SELECT count(embedding) AS n FROM passages").first("n"),
+      0,
+    );
+    assert.equal((await api("/ops")).tickFailure, "indexing");
+  }
+
+  embeddings = [
+    [1, 0],
+    [0, 1],
+  ];
+  assert.equal((await api("/tick", {})).indexed, 2);
+  assert.deepEqual(await api("/ops/indexing"), { pending: 0, batches: 0 });
+  assert.equal((await api("/ops")).tickFailure, null);
+  embeddings = [[0, 0]];
+  const { semantic, hits } = await api("/search", { q: "helmet" });
+  assert.equal(semantic, "unavailable");
+  assert.deepEqual(
+    hits.map((hit) => hit.source_key),
+    ["gear"],
   );
 });
 
